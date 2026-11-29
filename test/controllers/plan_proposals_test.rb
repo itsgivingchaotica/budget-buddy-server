@@ -33,6 +33,7 @@ class PlanProposalsTest < ActionDispatch::IntegrationTest
       "goals" => [{ "kind" => "purchase", "name" => "Bike", "amount" => "400.00", "date" => nil }]
     })
     Import.update_all(created_at: NOW - 1.day) # fixture imports are stamped with the real clock
+    FinancialProfile.update_all(updated_at: NOW - 1.day) # answers saved before the drafts below (K-4)
     travel_to NOW
   end
 
@@ -103,6 +104,22 @@ class PlanProposalsTest < ActionDispatch::IntegrationTest
     accounts(:one_checking).imports.create!(filename: "nov.csv", status: "completed")
     get api_v1_plan_proposals_current_url, headers: auth_headers, as: :json
     assert_equal [id, true], response.parsed_body["plan_proposal"].values_at("id", "stale")
+  end
+
+  test "K-4: a draft made before the answers changed is stale, so the app asks for a fresh one" do
+    id = post_draft["id"]
+    travel_to NOW + 1.hour
+    put api_v1_onboarding_answers_url, params: { goals: [{ kind: "purchase", name: "Bike", amount: "400", date: "2027-05-31" }] }, headers: auth_headers, as: :json
+    assert_response :success
+    get api_v1_plan_proposals_current_url, headers: auth_headers, as: :json
+    assert_equal [id, true], response.parsed_body["plan_proposal"].values_at("id", "stale")
+
+    fresh = post_draft
+    assert_equal [false, "2027-05-31"], [fresh["stale"], fresh["goals"].first["date"]], "the new draft has the new answer"
+    patch api_v1_plan_proposal_url(fresh["id"]), params: { budgets: [] }, headers: auth_headers, as: :json
+    assert_response :ok, "editing the draft itself doesn't make it stale"
+    get api_v1_plan_proposals_current_url, headers: auth_headers, as: :json
+    assert_equal false, response.parsed_body["plan_proposal"]["stale"]
   end
 
   test "no draft yet → current is null" do

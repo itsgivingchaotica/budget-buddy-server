@@ -35,6 +35,7 @@ class PlanApprovalTest < ActionDispatch::IntegrationTest
       "goals" => [{ "kind" => "purchase", "name" => "Bike", "amount" => "400.00", "date" => nil }]
     })
     Import.update_all(created_at: NOW - 1.day)
+    FinancialProfile.update_all(updated_at: NOW - 1.day) # answers saved before the drafts below (K-4)
     travel_to NOW
   end
 
@@ -122,6 +123,16 @@ class PlanApprovalTest < ActionDispatch::IntegrationTest
 
     travel_to NOW + 8.days
     approve(second)
+    assert_response :unprocessable_entity
+    assert_equal "stale", response.parsed_body["error"]
+    assert_equal 0, CategoryBudget.count
+  end
+
+  test "K-4: approving a draft made before the answers changed is refused as stale" do
+    id = draft_id
+    travel_to NOW + 1.hour
+    FinancialProfile.find_by!(user: @user).update!(answers: FinancialProfile.find_by!(user: @user).answers.merge("change_appetite" => "keep"))
+    approve(id)
     assert_response :unprocessable_entity
     assert_equal "stale", response.parsed_body["error"]
     assert_equal 0, CategoryBudget.count
