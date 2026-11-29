@@ -1463,3 +1463,15 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Note:** the client matches saved bill answers to detected bills by name, so a demo user who answered question 3 before this change sees the tidy names as new bills until `demo:onboarding_state` resets the answers (synthetic data only; no real users at L0).
 - Tests: `bill_name_test.rb` (6, one per rule, hand-written), `facts_test.rb` and `onboarding_test.rb` updated to the tidy names, plus a check that the raw key is kept. Server suite **626 pass**; mutation checks 10/10 caught.
 
+### PL2 (plan approval) #25 — done, uncommitted (2026-11-29)
+
+- Branch `feature/plan-approval` (closes #25). Spec `SPEC_ONBOARDING_PLAN.md` §7 as amended by D-032 (plan drafting and approval details), §9 automated 6. Details in `ARCHITECTURE.md`.
+- Built: `plan_proposal_id` on `category_budgets`, `obligations` and `goals` (additive, rollback tested); `PlanApproval`; `POST /plan_proposals/:id/approve`; `GET /plan_proposals/current` also returns `approved_at` (the latest approved plan's date, for the Plan header "Approved <date> · with your coach").
+- **Small choices inside the spec (all four accepted by the owner, 2026-11-29):**
+  1. Onboarding is marked complete (`financial_profiles.onboarding_completed_at`) when the plan is approved.
+  2. A superseded draft → 409 `not_a_draft` (as PATCH does); an invalid row (e.g. a goal edited to $0) → 422 `invalid` and nothing is saved.
+  3. A bill's first due date is its next day: this month if still to come (today counts), else next month; day 29–31 → the month's last day.
+  4. Bills from question 3 get `source: interview`; the Rent bill added from spending ("Add it") gets `source: coach`; budgets `coach`; goals `interview`.
+  5. The draft's goal order isn't stored: goals have no order column yet. **Owner (2026-11-29):** the user's goal order (D-032 item 6) applies to the draft screen only; the Plan tab keeps its fixed order (SCREENS_PLAN §5: dated goals by date, then undated, then debt). Saving a custom goal order is v1 (#43, M3).
+- Tests: `plan_approval_test.rb` (7: creates and links every row, completes onboarding, approval date for the Plan header; switched-off bill and goal not created; second approve 409 with `approved_at`; existing rows: draft categories replaced, others untouched, same-named bill and goal kept and listed (case-insensitive); one transaction: an invalid last goal saves nothing; superseded 409 and stale 422; next due dates), ownership-matrix row. Server suite **628 pass**; mutation checks 13/13 caught.
+

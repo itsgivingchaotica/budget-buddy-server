@@ -11,6 +11,7 @@ class Obligation < ApplicationRecord
   belongs_to :user
   belongs_to :category
   belongs_to :account, optional: true
+  belongs_to :plan_proposal, optional: true # PL2: set when an approved plan created it
   has_many :payments, class_name: "ObligationPayment", dependent: :restrict_with_exception
 
   normalizes :name, with: ->(name) { name.strip }

@@ -8,7 +8,11 @@
 #                                  else { plan_proposal: null }
 #   PATCH /plan_proposals/:id      adjust a draft (budgets, bills, goals); 409 if
 #                                  it isn't a draft, 422 if stale or invalid
-# Another user's proposal → 404 (S3). Approval is PL2.
+#   POST  /plan_proposals/:id/approve  PL2: creates the budgets, bills and goals in one
+#                                  transaction; 409 already_approved (with approved_at,
+#                                  which the app treats as success) or not_a_draft;
+#                                  422 stale or invalid
+# Another user's proposal → 404 (S3).
 class Api::V1::PlanProposalsController < ApplicationController
   before_action :require_current_user!
 
@@ -23,7 +27,8 @@ class Api::V1::PlanProposalsController < ApplicationController
   def current
     proposals = current_user.plan_proposals
     proposal = proposals.drafts.order(:id).last || proposals.where(status: "approved").order(:approved_at, :id).last
-    render json: { plan_proposal: proposal && json(proposal) }
+    approved = proposals.where(status: "approved").maximum(:approved_at)
+    render json: { plan_proposal: proposal && json(proposal), approved_at: approved } # approved_at: the Plan header's date
   end
 
   def update
@@ -35,6 +40,20 @@ class Api::V1::PlanProposalsController < ApplicationController
     render json: { plan_proposal: json(PlanEdits.apply!(proposal, changes)) }
   rescue PlanEdits::Invalid => e
     render json: { error: "invalid", errors: e.errors }, status: :unprocessable_entity
+  end
+
+  def approve
+    proposal = current_user.plan_proposals.find(params[:id])
+    result = PlanApproval.call(proposal)
+    render json: { plan_proposal: json(result[:proposal].reload), created: result[:created], kept: result[:kept] }
+  rescue PlanApproval::AlreadyApproved => e
+    render json: { error: "already_approved", approved_at: e.approved_at }, status: :conflict
+  rescue PlanApproval::NotADraft
+    render json: { error: "not_a_draft", status: proposal.status }, status: :conflict
+  rescue PlanApproval::Stale
+    render json: { error: "stale" }, status: :unprocessable_entity
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { error: "invalid", errors: { e.record.class.name.underscore => e.record.errors.full_messages } }, status: :unprocessable_entity
   end
 
   private

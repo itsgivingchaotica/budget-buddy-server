@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
+ActiveRecord::Schema[7.1].define(version: 2026_11_29_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -85,7 +85,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
     t.string "source", default: "user", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "plan_proposal_id"
     t.index ["category_id"], name: "index_category_budgets_on_category_id"
+    t.index ["plan_proposal_id"], name: "index_category_budgets_on_plan_proposal_id"
     t.index ["user_id", "category_id", "effective_from"], name: "index_category_budgets_on_user_category_month", unique: true
     t.check_constraint "EXTRACT(day FROM effective_from) = 1::numeric", name: "category_budgets_first_of_month_check"
     t.check_constraint "amount >= 0::numeric", name: "category_budgets_amount_check"
@@ -180,6 +182,8 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
     t.string "source", default: "user", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "plan_proposal_id"
+    t.index ["plan_proposal_id"], name: "index_goals_on_plan_proposal_id"
     t.index ["user_id"], name: "index_goals_on_user_id"
     t.check_constraint "(goal_type::text = ANY (ARRAY['upcoming_payment'::character varying, 'purchase'::character varying]::text[])) AND target_amount IS NOT NULL AND target_amount > 0::numeric AND apr IS NULL AND monthly_payment IS NULL AND (goal_type::text = 'purchase'::text OR target_date IS NOT NULL) OR goal_type::text = 'debt_payoff'::text AND target_amount IS NULL AND target_date IS NULL AND starting_balance > 0::numeric AND apr IS NOT NULL AND apr >= 0::numeric AND apr <= 100::numeric AND monthly_payment IS NOT NULL AND monthly_payment > 0::numeric", name: "goals_type_fields_check"
     t.check_constraint "goal_type::text = ANY (ARRAY['upcoming_payment'::character varying, 'purchase'::character varying, 'debt_payoff'::character varying]::text[])", name: "goals_type_check"
@@ -248,8 +252,10 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
     t.datetime "archived_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "plan_proposal_id"
     t.index ["account_id"], name: "index_obligations_on_account_id"
     t.index ["category_id"], name: "index_obligations_on_category_id"
+    t.index ["plan_proposal_id"], name: "index_obligations_on_plan_proposal_id"
     t.index ["user_id"], name: "index_obligations_on_user_id"
     t.check_constraint "(recurrence::text = ANY (ARRAY['monthly'::character varying, 'yearly'::character varying]::text[])) AND day_of_month IS NOT NULL AND day_of_month >= 1 AND day_of_month <= 31 OR (recurrence::text <> ALL (ARRAY['monthly'::character varying, 'yearly'::character varying]::text[])) AND day_of_month IS NULL", name: "obligations_day_of_month_check"
     t.check_constraint "\"interval\" >= 1", name: "obligations_interval_check"
@@ -361,6 +367,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
   add_foreign_key "ai_usage", "users"
   add_foreign_key "budgets", "users"
   add_foreign_key "category_budgets", "categories"
+  add_foreign_key "category_budgets", "plan_proposals"
   add_foreign_key "category_budgets", "users"
   add_foreign_key "category_corrections", "categories", column: "new_category_id"
   add_foreign_key "category_corrections", "transactions"
@@ -371,6 +378,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
   add_foreign_key "entries_tags", "users"
   add_foreign_key "financial_profiles", "users"
   add_foreign_key "goal_contributions", "goals", on_delete: :restrict
+  add_foreign_key "goals", "plan_proposals"
   add_foreign_key "goals", "users"
   add_foreign_key "imports", "accounts"
   add_foreign_key "merchant_rules", "categories"
@@ -378,6 +386,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_28_100000) do
   add_foreign_key "obligation_payments", "obligations", on_delete: :restrict
   add_foreign_key "obligations", "accounts"
   add_foreign_key "obligations", "categories"
+  add_foreign_key "obligations", "plan_proposals"
   add_foreign_key "obligations", "users"
   add_foreign_key "plan_proposals", "users"
   add_foreign_key "tags", "categories"

@@ -16,7 +16,9 @@ Rails.application.routes.draw do
       post "onboarding/follow_ups", to: "onboarding#follow_ups" # ON2
       # PL1 (plan drafting): the coach's draft plan
       get "plan_proposals/current", to: "plan_proposals#current"
-      resources :plan_proposals, only: %i[create update]
+      resources :plan_proposals, only: %i[create update] do
+        post :approve, on: :member # PL2 (plan approval)
+      end
       # W1 (Home outlook)
       get "outlook/week", to: "outlook#week"
       # AN2 (spending analytics)

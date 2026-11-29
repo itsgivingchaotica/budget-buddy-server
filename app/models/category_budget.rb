@@ -9,6 +9,7 @@ class CategoryBudget < ApplicationRecord
 
   belongs_to :user
   belongs_to :category
+  belongs_to :plan_proposal, optional: true # PL2: set when an approved plan created it
 
   validates :period, inclusion: { in: %w[month] }
   validates :amount, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: MAX_AMOUNT }
