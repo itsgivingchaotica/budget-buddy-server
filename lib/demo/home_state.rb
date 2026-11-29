@@ -71,6 +71,7 @@ module Demo
       ObligationPayment.where(obligation_id: user.obligations.select(:id)).delete_all
       Obligation.where(user:).delete_all
       CategoryBudget.where(user:).delete_all
+      PlanProposal.where(user:).delete_all # K-4: drafts and approved plans too (after the rows that link to them)
       imports = Import.where(account_id: user.accounts.select(:id), filename: FILENAME)
       rows = Transaction.where(import_id: imports.select(:id))
       TransferLink.where(outflow_transaction_id: rows.select(:id)).or(TransferLink.where(inflow_transaction_id: rows.select(:id))).delete_all
