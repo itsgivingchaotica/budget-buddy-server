@@ -14,7 +14,8 @@ module Onboarding
   #                 side-income accounts (Transfers left out); only if ≥ $50
   #   likely_bills  fixed-category money out from one merchant in ≥ 2 of the
   #                 last 3 full months, every amount within ±10% of their
-  #                 median and every day within ±3 of the median day
+  #                 median and every day within ±3 of the median day; named with
+#                 BillName.tidy (K-2), the raw merchant key kept for matching
   #   usual         per flexible category, AN1's median over up to 6 full months
   class Facts
     PAY_MIN = BigDecimal("200")
@@ -148,7 +149,7 @@ module Onboarding
         next nil unless group.all? { |t| (t.posted_on.day - day).abs <= BILL_DAY_TOLERANCE }
 
         latest = group.last
-        { key:, name: latest.description, amount: typical, day:, category: latest.category.slug, category_name: latest.category.name }
+        { key:, name: BillName.tidy(latest.description), amount: typical, day:, category: latest.category.slug, category_name: latest.category.name }
       end.sort_by { |b| [-b[:amount], b[:name]] }
     end
   end
