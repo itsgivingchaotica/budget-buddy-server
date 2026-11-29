@@ -77,6 +77,22 @@ class PlanProposalsTest < ActionDispatch::IntegrationTest
     assert_equal before, PlanProposal.find(id).payload, "all or nothing"
   end
 
+  test "K-3: Add a date on an emergency fund updates the draft; G2 then gives a weekly amount" do
+    FinancialProfile.find_by!(user: @user).update!(answers: FinancialProfile.find_by!(user: @user).answers.merge(
+      "goals" => [{ "kind" => "emergency_fund", "amount" => "2000.00", "date" => nil }]
+    ))
+    id = post_draft["id"]
+    goal = PlanProposal.find(id).payload["goals"].first
+    assert_equal [nil, nil, "0.00"], [goal["date"], goal["figures"]["needed_per_week"], goal["monthly_commitment"]]
+
+    patch api_v1_plan_proposal_url(id), params: { goals: [{ key: "goal_0", date: "2027-05-31" }] }, headers: auth_headers, as: :json
+    assert_response :ok
+    goal = response.parsed_body["plan_proposal"]["goals"].first
+    # Mon Nov 23, 2026 → the week of Mon May 31, 2027: 189 days = 27 weeks apart, so 28 weeks including this one (G2)
+    # → 2000 / 28 = 71.428… → 71.43 (cents up); 71.43 × 52 / 12 = 309.53 a month.
+    assert_equal ["2027-05-31", "71.43", "309.53"], [goal["date"], goal["figures"]["needed_per_week"], goal["monthly_commitment"]]
+  end
+
   test "PATCH a stale or superseded draft is refused" do
     first = post_draft["id"]
     second = post_draft["id"]

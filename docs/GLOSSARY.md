@@ -37,6 +37,7 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | S1a | Token checker | Rails code that verifies a Kinde login token is genuine and unexpired. ✅ |
 | K-1 | CI test timeout | The first Home test sometimes ran past Jest's 5-second limit on GitHub's slower machines; fixed by allowing 20 seconds per test. ✅ |
 | K-2 | Tidy bill names | Detected bills were named with the raw bank text ("NETFLIX.COM"); now they get a readable name ("Netflix"), and the bank's own key is kept for matching. |
+| K-3 | Emergency fund date | An emergency fund couldn't take a date (question 4 had no option, and Add a date on the draft was ignored); now it can, so the coach can work out a weekly amount. |
 | K-4 | Redraft after answers change | Step 4 kept showing a draft made before the user changed an answer; now a changed answer makes that draft out of date, so the coach drafts again. |
 | KA | Kinde API audience | Registering the API in Kinde so login tokens say they're meant for our server. ✅ |
 | S1b | Require login | Every API endpoint rejects requests without a valid token. ✅ |
