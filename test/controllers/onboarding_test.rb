@@ -61,6 +61,12 @@ class OnboardingTest < ActionDispatch::IntegrationTest
                   { "kind" => "debt_payoff", "name" => "Card", "balance" => "1840.00", "apr" => "22.90", "monthly_payment" => "120.00" }],
                  again["answers"]["goals"], "stored in the shape the app sends"
     assert_equal "biweekly", again["answers"]["pay"]["frequency"], "earlier answers kept"
+
+    # K-3 (owner, 2026-11-29): an emergency fund may have a date, like "Something to buy".
+    call(:put, api_v1_onboarding_answers_url, { goals: [{ kind: "emergency_fund", amount: "2000", date: "2027-05-31" }] })
+    assert_response :success
+    assert_equal [{ "kind" => "emergency_fund", "name" => "Emergency fund", "amount" => "2000.00", "date" => "2027-05-31" }],
+                 call(:get, api_v1_onboarding_url)["answers"]["goals"]
   end
 
   test "invalid answers: 422 per question, and nothing is saved" do

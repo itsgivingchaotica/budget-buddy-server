@@ -1475,3 +1475,9 @@ So the phone was already signed out of Kinde locally, while the app kept its use
   5. The draft's goal order isn't stored: goals have no order column yet. **Owner (2026-11-29):** the user's goal order (D-032 item 6) applies to the draft screen only; the Plan tab keeps its fixed order (SCREENS_PLAN §5: dated goals by date, then undated, then debt). Saving a custom goal order is v1 (#43, M3).
 - Tests: `plan_approval_test.rb` (7: creates and links every row, completes onboarding, approval date for the Plan header; switched-off bill and goal not created; second approve 409 with `approved_at`; existing rows: draft categories replaced, others untouched, same-named bill and goal kept and listed (case-insensitive); one transaction: an invalid last goal saves nothing; superseded 409 and stale 422; next due dates), ownership-matrix row. Server suite **628 pass**; mutation checks 13/13 caught.
 
+### K-3 (emergency fund date) #46 — done, uncommitted (2026-11-29)
+
+- Found in the owner's C6 (plan approval screen) phone test: **Add a date** on an emergency fund didn't change the draft, and question 4 offered no date for it. Cause: PO-4 (goal types) made the emergency fund an undated purchase goal, so `Onboarding::Interview.goal_attributes` dropped `date`.
+- **Owner (2026-11-29): an emergency fund may have an optional date, like "Something to buy".** This changes PO-4 for the Planner's decision log. Server branch `fix/emergency-fund-date` (closes #46): the emergency fund keeps `target_date`; with a date, G2 gives a weekly amount on the draft. Client (question 4's "By when? (optional)" chips for the emergency fund) is in the C6 PR, client #38.
+- Tests: `onboarding_test.rb` (an emergency fund saved with a date), `plan_proposals_test.rb` (Add a date on the draft: Mon Nov 23 → week of May 31 = 28 weeks → $2,000 / 28 = $71.43 a week, × 52 / 12 = $309.53 a month). Server suite **635 pass**; mutation check caught (removing the date fails both tests).
+

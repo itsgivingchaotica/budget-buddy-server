@@ -245,7 +245,8 @@ module Onboarding
       when "debt_payoff"
         { goal_type: "debt_payoff", name:, starting_balance: money(g["balance"]), apr: money(g["apr"]), monthly_payment: money(g["monthly_payment"]) }
       when "emergency_fund"
-        { goal_type: "purchase", name: name.presence || "Emergency fund", target_amount: money(g["amount"]), starting_balance: BigDecimal("0") }
+        # K-3 (owner, 2026-11-29): an optional date, like "Something to buy" (was always undated, PO-4).
+        { goal_type: "purchase", name: name.presence || "Emergency fund", target_amount: money(g["amount"]), target_date: date(g["date"]), starting_balance: BigDecimal("0") }
       else
         { goal_type: kind, name:, target_amount: money(g["amount"]), target_date: date(g["date"]), starting_balance: BigDecimal("0") }
       end
