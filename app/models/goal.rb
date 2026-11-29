@@ -16,6 +16,7 @@ class Goal < ApplicationRecord
   MAX_AMOUNT = BigDecimal("9999999999.99")
 
   belongs_to :user
+  belongs_to :plan_proposal, optional: true # PL2: set when an approved plan created it
   has_many :contributions, class_name: "GoalContribution", dependent: :restrict_with_exception
 
   normalizes :name, with: ->(name) { name.strip }

@@ -76,6 +76,7 @@ class OwnershipMatrixTest < ActionDispatch::IntegrationTest
 
     # --- plan proposals (PL1) -------------------------------------------------------------
     "plan_proposals#update other" => [:patch, -> { api_v1_plan_proposal_url(plan_proposals(:two_draft)) }, { budgets: [] }, :not_found],
+    "plan_proposals#approve other" => [:post, -> { approve_api_v1_plan_proposal_url(plan_proposals(:two_draft)) }, nil, :not_found],
 
     # --- goals (G1) ---------------------------------------------------------------------
     "goals#show other"           => [:get,    -> { api_v1_goal_url(goals(:two_trip)) }, nil, :not_found],
