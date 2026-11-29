@@ -34,7 +34,7 @@ class OnboardingTest < ActionDispatch::IntegrationTest
     q = body["questions"].index_by { |x| x["id"] }
     assert_equal "Looks like every 2 weeks, last on Fri, Nov 13.", q["pay"]["hint"]
     assert_equal "I see about $410 a month coming into Venmo. Is that income from your side job?", q["side_income"]["text"]
-    assert_equal [{ "name" => "OAK RENT", "amount" => "1850.00", "day" => 1, "category" => "rent", "detected" => true }], q["bills"]["prefill"]
+    assert_equal [{ "name" => "Oak Rent", "amount" => "1850.00", "day" => 1, "category" => "rent", "detected" => true }], q["bills"]["prefill"]
     assert_equal "trim", q["change_appetite"]["prefill"]
   end
 

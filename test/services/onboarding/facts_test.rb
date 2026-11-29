@@ -95,8 +95,10 @@ class Onboarding::FactsTest < ActiveSupport::TestCase
     row("2026-09-15", "-50", @groceries, description: "GROCER")
     row("2026-10-15", "-50", @groceries, description: "GROCER")           # flexible: not a bill
     bills = facts[:likely_bills]
-    assert_equal [["OAK PROPERTY RENT", BigDecimal("1850"), 1, "rent"], ["VERIZON WIRELESS", BigDecimal("67.5"), 13, "utilities"]],
-                 bills.map { |b| b.values_at(:name, :amount, :day, :category) }, "rent: Sep and Oct only (August is 4 months back)"
+    assert_equal [["Oak Property Rent", BigDecimal("1850"), 1, "rent"], ["Verizon Wireless", BigDecimal("67.5"), 13, "utilities"]],
+                 bills.map { |b| b.values_at(:name, :amount, :day, :category) }, "rent: Sep and Oct only (August is 4 months back); names tidied (K-2)"
+    assert_equal [Categorization::MerchantKey.for("OAK PROPERTY RENT"), Categorization::MerchantKey.for("VERIZON WIRELESS")], bills.map { |b| b[:key] },
+                 "the raw merchant key is kept for matching"
   end
 
   test "another user's rows never count" do
