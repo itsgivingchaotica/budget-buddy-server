@@ -10,7 +10,7 @@ class Api::V1::TransactionsController < ApplicationController
   MAX_PER_PAGE = 200
 
   before_action :require_current_user!
-  before_action :set_transaction, only: %i[update destroy]
+  before_action :set_transaction, only: %i[update destroy correction_preview]
   before_action :refuse_if_archived, only: %i[update destroy]
 
   # GET /transactions?account_id=&import_id=&from=&to=&category=&needs_review=&source=&page=&per_page=
@@ -84,6 +84,19 @@ class Api::V1::TransactionsController < ApplicationController
     # merchant's other waiting rows, and record the correction for Undo.
     correction, also_updated = Categorization::Correction.apply(user: current_user, transaction: @transaction, category:)
     render json: transaction_json(@transaction.reload).merge(also_updated:, correction_id: correction.id)
+  end
+
+  # GET /transactions/1/correction_preview?category=dining-out (client #22):
+  # how many of the merchant's other rows a pick of that category would also
+  # change, for "Also updates N other rows from <merchant>" before saving.
+  # Same checks as update; nothing changes.
+  def correction_preview
+    category = Category.active_list.find_by(slug: params[:category].to_s)
+    return render_invalid_reference("category") if category.nil?
+    return render json: { error: "transfer_category_reserved" }, status: :unprocessable_entity if category.transfer?
+
+    render json: { also_updates: Categorization::Correction.preview(user: current_user, transaction: @transaction, category:),
+                   merchant: @transaction.description }
   end
 
   # GET /transactions/review_groups - the Review screen (handoff #05 §B.3):

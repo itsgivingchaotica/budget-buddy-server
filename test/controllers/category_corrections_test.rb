@@ -88,4 +88,53 @@ class CategoryCorrectionsTest < ActionDispatch::IntegrationTest
     assert_response :no_content
     assert_not CategoryCorrection.exists?(id)
   end
+
+  # --- client #22: correcting a "by coach" row (owner, 2026-11-30) ---------
+
+  def by_coach(description, category: @groceries, **attrs) = row(description, needs_review: false, category:, categorization_source: "ai", **attrs)
+
+  def preview(transaction, slug)
+    get correction_preview_api_v1_transaction_url(transaction, category: slug), headers: auth_headers, as: :json
+    response.parsed_body
+  end
+
+  test "correcting a by-coach row also changes the merchant's other by-coach and waiting rows, never ones set by the user, a rule or memory" do
+    coach = by_coach("SQ *HARBOR BEAN #1")
+    other_coach = by_coach("SQ *HARBOR BEAN #2")
+    waiting = row("SQ *HARBOR BEAN #3")
+    mine = row("SQ *HARBOR BEAN #4", needs_review: false, category: @groceries, categorization_source: "user")
+    ruled = row("SQ *HARBOR BEAN #5", needs_review: false, category: @groceries, categorization_source: "rule")
+    already = by_coach("SQ *HARBOR BEAN #6", category: @dining)
+    elsewhere = by_coach("BLUE KETTLE")
+
+    assert_equal({ "also_updates" => 2, "merchant" => "SQ *HARBOR BEAN #1" }, preview(coach, "dining-out"))
+    assert_equal [coach, other_coach, waiting, mine, ruled, already].map { |t| t.reload.category_id },
+                 [@groceries.id, @groceries.id, nil, @groceries.id, @groceries.id, @dining.id], "the preview changes nothing"
+
+    body = pick(coach, "dining-out")
+    assert_equal 2, body["also_updated"]
+    assert_equal [[@dining.id, "user"], [@dining.id, "memory"], [@dining.id, "memory"]],
+                 [coach, other_coach, waiting].map { |t| t.reload.then { |x| [x.category_id, x.categorization_source] } }
+    assert_equal [[@groceries.id, "user"], [@groceries.id, "rule"], [@dining.id, "ai"], [@groceries.id, "ai"]],
+                 [mine, ruled, already, elsewhere].map { |t| t.reload.then { |x| [x.category_id, x.categorization_source] } }
+    get api_v1_transactions_url(source: "ai"), headers: auth_headers, as: :json
+    assert_equal [already.id, elsewhere.id].sort, response.parsed_body["transactions"].map { |t| t["id"] }.sort, "corrected rows leave the filter"
+
+    undo(body["correction_id"])
+    assert_equal [[@groceries.id, "ai", false], [@groceries.id, "ai", false], [nil, "none", true]],
+                 [coach, other_coach, waiting].map { |t| t.reload.then { |x| [x.category_id, x.categorization_source, x.needs_review] } }, "Undo puts all three back"
+  end
+
+  test "the preview: 0 when nothing else changes; refused for an unknown or transfer category and another user's row" do
+    coach = by_coach("ZZ LONE MERCHANT")
+    assert_equal 0, preview(coach, "dining-out")["also_updates"]
+    preview(coach, "nope")
+    assert_response :unprocessable_entity
+    Category.create!(name: "Transfers", slug: "transfers", kind: "transfer", active: true, position: 9)
+    preview(coach, "transfers")
+    assert_response :unprocessable_entity
+    theirs = accounts(:two_checking).transactions.create!(posted_on: Date.new(2026, 11, 3), amount: "-1", description: "X", category: @groceries, categorization_source: "ai")
+    preview(theirs, "dining-out")
+    assert_response :not_found
+  end
 end
