@@ -30,7 +30,9 @@ module Coach
       end
     end
 
-    Reply = Data.define(:reply, :sources, :figure_check)
+    # `actions`: links the app shows under an answer, decided by code from the
+    # tool results, never by the model (§7, C4; owner 2026-11-29).
+    Reply = Data.define(:reply, :sources, :figure_check, :actions)
 
     def self.call(user, messages:, client: AnthropicClient.new, now: Time.current, logger: Rails.logger)
       new(user, messages:, client:, now:, logger:).call
@@ -81,7 +83,7 @@ module Coach
       result
     rescue AnthropicClient::Refused
       @logger.info("[coach] refused")
-      Reply.new(reply: REFUSAL_REPLY, sources: [], figure_check: "passed")
+      Reply.new(reply: REFUSAL_REPLY, sources: [], figure_check: "passed", actions: [])
     end
 
     private
@@ -118,17 +120,24 @@ module Coach
     def check(text, calls)
       results = calls.map { |c| c[:result] }
       sources = sources(calls)
-      return Reply.new(reply: fallback(calls), sources:, figure_check: "fallback") if text.blank?
-      return Reply.new(reply: text, sources:, figure_check: "passed") if FigureCheck.unmatched(text, results).empty?
+      return Reply.new(reply: fallback(calls), sources:, figure_check: "fallback", actions: actions(calls)) if text.blank?
+      return Reply.new(reply: text, sources:, figure_check: "passed", actions: actions(calls)) if FigureCheck.unmatched(text, results).empty?
 
       bad = FigureCheck.unmatched(text, results)
       messages = @history.dup + [{ role: "assistant", content: text.presence || "(no answer)" },
                                  { role: "user", content: "These figures don't appear in the tool results: #{bad.join(', ')}. " \
                                                           "Restate your answer using only figures from the tool results, exactly as they appear." }]
       corrected = text_of(converse(messages))
-      return Reply.new(reply: corrected, sources:, figure_check: "corrected") if corrected.present? && FigureCheck.unmatched(corrected, results).empty?
+      return Reply.new(reply: corrected, sources:, figure_check: "corrected", actions: actions(calls)) if corrected.present? && FigureCheck.unmatched(corrected, results).empty?
 
-      Reply.new(reply: fallback(calls), sources:, figure_check: "fallback")
+      Reply.new(reply: fallback(calls), sources:, figure_check: "fallback", actions: actions(calls))
+    end
+
+    # §7 (C4, owner 2026-11-29): "make_plan" when any get_budget_vs_actual call in this
+    # answer returned plan_exists: false, so the app can offer the plan flow.
+    def actions(calls)
+      no_plan = calls.any? { |c| c[:name] == "get_budget_vs_actual" && c[:result].is_a?(Hash) && c[:result]["plan_exists"] == false }
+      no_plan ? ["make_plan"] : []
     end
 
     def sources(calls)
@@ -143,7 +152,7 @@ module Coach
       r = call[:result]
       case call[:name]
       when "get_spending_summary"
-        range = "#{Tools.short(r['from'], @today)}–#{Tools.short(r['to'], @today)}"
+        range = Tools.range(r['from'], r['to'], @today)
         line = "Here's what I found for #{range}: you spent #{dollars(r['total_spent'])} in total, bills included"
         line += r["everyday_spent"] ? ", and #{dollars(r['everyday_spent'])} on everyday spending." : "."
         line
@@ -175,7 +184,7 @@ module Coach
       <<~PROMPT
         You are Budget Buddy's coach: warm, brief, and encouraging small changes. Answer in 1 to 4 short sentences, in plain words, with no tables or lists.
 
-        Numbers: only state amounts, percentages and dates that appear in tool results from this conversation. Give amounts exactly as they appear, with exact cents. Never calculate, estimate, add, subtract or round. If no tool gives the number, say you can't work that out yet.
+        Numbers: only state amounts, percentages and dates that appear in tool results from this conversation. Give amounts exactly as they appear, always with a $ sign and exact cents. Never calculate, estimate, add, subtract or round. If no tool gives the number, say you can't work that out yet.
         Dates: tool results give dates as YYYY-MM-DD; write them as month and day, like "Nov 15" for 2026-11-15, and add the year only when it isn't #{@today.year} ("Dec 3, 2025"). Never write a date as YYYY-MM-DD.
         Spending totals: get_spending_summary's total_spent is all spending, bills included; say "in total, bills included" when you quote it. For questions about the plan or budgets, use everyday_spent or get_budget_vs_actual, and say it's everyday spending (without bills).
         Comparisons: change compares change.from to change.to with previous. When those days differ from the range asked (the data stops early), name the compared days, for example "comparing Nov 1–15 with Oct 1–15", and quote change.spent beside the change, never the range total. If change is null, say there's no data to compare yet.

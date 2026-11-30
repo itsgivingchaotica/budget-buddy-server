@@ -78,6 +78,15 @@ class Coach::ToolsTest < ActiveSupport::TestCase
 
   test "source labels in plain words" do
     r = @tools.run("get_spending_summary", { "start_date" => "2026-11-01", "end_date" => "2026-11-21", "category_slug" => "dining-out" })
-    assert_equal "Spending on Dining Out · Nov 1–Nov 21 · data through Nov 15", Coach::Tools.label("get_spending_summary", {}, r, today: Date.new(2026, 11, 26))
+    assert_equal "Spending on Dining Out · Nov 1–21 · data through Nov 15", Coach::Tools.label("get_spending_summary", {}, r, today: Date.new(2026, 11, 26))
+  end
+
+  test "date ranges: one month as \"Nov 1–21\" (§5); across months or years in full" do
+    today = Date.new(2026, 11, 26)
+    assert_equal "Nov 1–21", Coach::Tools.range("2026-11-01", "2026-11-21", today)
+    assert_equal "Oct 27–Nov 2", Coach::Tools.range("2026-10-27", "2026-11-02", today)
+    assert_equal "Dec 1, 2025–Jan 31", Coach::Tools.range("2025-12-01", "2026-01-31", today)
+    assert_equal "Nov 1, 2025–30", Coach::Tools.range("2025-11-01", "2025-11-30", today)
+    assert_equal "Nov 1, 2025–Nov 1", Coach::Tools.range("2025-11-01", "2026-11-01", today), "same month, different years"
   end
 end

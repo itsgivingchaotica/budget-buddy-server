@@ -23,7 +23,7 @@ class CoachTest < ActionDispatch::IntegrationTest
   test "200: the reply, its sources and the figure check (§7 shape)" do
     ask
     assert_response :ok
-    assert_equal({ "reply" => "You're doing fine this week.", "sources" => [], "figure_check" => "passed" }, response.parsed_body)
+    assert_equal({ "reply" => "You're doing fine this week.", "sources" => [], "figure_check" => "passed", "actions" => [] }, response.parsed_body)
   end
 
   test "422 for an empty question, too many messages or a too-long question" do
