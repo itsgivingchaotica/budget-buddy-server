@@ -68,31 +68,65 @@ module SpendingAnalytics
 
   # --- summary (coach, AN2) ---------------------------------------------------------------
 
-  # Spending and income in [from, to], with the same-length period just
-  # before it and the change.
+  # Spending and income in [from, to], with the period before it and the change.
+  #
+  # The change compares like with like (D-036): when the range runs past
+  # data_through, only [from, data_through] is compared, with the matching
+  # days before it (`previous_period`). The totals still cover the whole range
+  # asked for, since some accounts may run past data_through. `change` says
+  # which days it compares (from, to, spent); with no data in the range there
+  # is nothing to compare, so `previous` and `change` are nil.
   def summary(user, from:, to:, category: nil, merchant_contains: nil)
     raise ArgumentError, "to is before from" if to < from
     raise ArgumentError, "range longer than #{MAX_SUMMARY_DAYS} days" if (to - from).to_i >= MAX_SUMMARY_DAYS
 
     now = totals(user, from:, to:, category:, merchant_contains:)
-    length = (to - from).to_i + 1
-    prev_to = from - 1
-    prev_from = prev_to - (length - 1)
-    before = totals(user, from: prev_from, to: prev_to, category:, merchant_contains:)
     spent_now = total_spent(now)
-    spent_before = total_spent(before)
     cov = coverage(user)
+    compared_to = cov[:data_through] && [to, cov[:data_through]].min
+    previous = change = nil
+    if compared_to && compared_to >= from
+      spent_compared = compared_to == to ? spent_now : total_spent(totals(user, from:, to: compared_to, category:, merchant_contains:))
+      prev_from, prev_to = previous_period(from, compared_to)
+      before = totals(user, from: prev_from, to: prev_to, category:, merchant_contains:)
+      spent_before = total_spent(before)
+      previous = { from: prev_from, to: prev_to, total_spent: spent_before, total_income: before[:income] }
+      change = { from:, to: compared_to, spent: spent_compared,
+                 amount: spent_compared - spent_before, percent: percent_change(spent_before, spent_compared) }
+    end
     {
       from:, to:, total_spent: spent_now, total_income: now[:income],
       categories: lines(now[:by_category]), uncategorized: now[:uncategorized],
       transaction_count: now[:count],
-      previous: { from: prev_from, to: prev_to, total_spent: spent_before, total_income: before[:income] },
-      change: { amount: spent_now - spent_before, percent: percent_change(spent_before, spent_now) },
+      # D-036: everyday spending (the Plan tab summary's figure); not for one category or merchant.
+      everyday_spent: category || merchant_contains.present? ? nil : everyday_spent(now),
+      previous:, change:,
       **cov, coverage_note: coverage_note(cov, from, to, UserClock.today(user))
     }
   end
 
+  # The period a range is compared with (D-036):
+  #   starts on the 1st, ends in the same month → the same days of the month
+  #     before (Nov 1–15 → Oct 1–15), capped at its end (Mar 1–30 → Feb 1–28);
+  #     a whole month → the whole month before (Oct → Sep);
+  #   any other range → the same length just before (Nov 3–9 → Oct 27–Nov 2).
+  def previous_period(from, to)
+    if from.day == 1 && to.beginning_of_month == from
+      start = from.prev_month
+      return [start, start.end_of_month] if to == from.end_of_month
+
+      return [start, [start + (to - from).to_i, start.end_of_month].min]
+    end
+    length = (to - from).to_i + 1
+    [from - length, from - 1]
+  end
+
   def total_spent(t) = t[:by_category].values.sum(ZERO) + t[:uncategorized]
+
+  # Everyday spending (SCREENS_PLAN §3 "Totals", D-036): flexible categories
+  # (budgeted or not) + uncategorized money out; bills (fixed categories) excluded.
+  # One method for the Plan tab summary and the coach.
+  def everyday_spent(t) = t[:by_category].select { |c, _| c.kind == "spending" && c.active && c.fixed_variable == "variable" }.values.sum(ZERO) + t[:uncategorized]
 
   # Largest first; after the top 12, one "Everything else" line.
   def lines(by_category)
@@ -103,10 +137,12 @@ module SpendingAnalytics
     top
   end
 
+  # A one-decimal string, as the app shows it (D-028, D-036): "-5.4", never "-0.0".
   def percent_change(before, now)
     return nil unless before.positive?
 
-    ((now - before) * 100 / before).round(1)
+    pct = ((now - before) * 100 / before).round(1)
+    format("%.1f", pct.zero? ? 0 : pct)
   end
 
   def coverage_note(cov, from, to, today)
@@ -142,7 +178,7 @@ module SpendingAnalytics
     total_spent = rows.sum(ZERO) { |r| r[:spent] }
     # Everyday spending: budgeted + "No budget yet" + uncategorized money out
     # (the Plan summary card, SCREENS_PLAN §3 "Totals").
-    everyday = total_spent + unbudgeted.sum(ZERO) { |r| r[:spent] } + t[:uncategorized]
+    everyday = everyday_spent(t)
     {
       month: month.strftime("%Y-%m"), plan_exists: rows.any?, categories: rows, unbudgeted:,
       uncategorized: t[:uncategorized],

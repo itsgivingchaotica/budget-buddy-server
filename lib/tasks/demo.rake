@@ -8,6 +8,7 @@
 #   bin/rails "demo:home_state[normal]" [USER_EMAIL=…]   no_plan | normal | over, for Home screenshots
 #   bin/rails "demo:onboarding_state[interview]" [USER_EMAIL=…]   accounts | interview | merchants | plan, no answers
 #   bin/rails demo:sample_plan [USER_EMAIL=…]   a stand-in plan (budgets, bills, a goal) for checking Home/Plan
+#   bin/rails "demo:coach_ask[question]" [USER_EMAIL=…]   AS1: ask the coach one question (one or more real Claude calls)
 #   bin/rails demo:plan_draft [USER_EMAIL=…]    PL1: build a coach draft through the real pipeline (one Claude call,
 #                                  or the fallback) and print its figures and text, for the tone review
 #                                  ...or into an existing (signed-in) user, so the app shows them
@@ -99,5 +100,18 @@ namespace :demo do
     p["goals"].each { |g| puts format("  goal  %-18s $%9s a month", g["name"].presence || g["kind"], g["monthly_commitment"]) }
     puts "Income $#{p.dig('income', 'monthly')} (#{p.dig('income', 'label')}) · committed $#{p.dig('committed', 'total')} · " \
          "room $#{p['room']} · everyday $#{p['everyday_total']} · #{p['fits'] ? 'fits' : "over by $#{p['gap']}"}"
+  end
+
+  desc "AS1: ask the coach one question as the demo user (or USER_EMAIL) and print the reply, sources and figure check (development only; real Claude calls)"
+  task :coach_ask, [:question] => :environment do |_t, args|
+    abort "demo:coach_ask runs only in development (this is #{Rails.env})" unless Rails.env.development?
+    abort "Give a question: bin/rails \"demo:coach_ask[How much can I still spend this week?]\"" if args[:question].blank?
+    email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
+    user = User.find_by_email_ci(email) || abort("No user with that email. Sign in once in the app (or run demo:seed) first.")
+
+    reply = Coach::Conversation.call(user, messages: [{ "role" => "user", "content" => args[:question] }])
+    puts "Coach: #{reply.reply}"
+    reply.sources.each { |s| puts "  based on: #{s[:label]}" }
+    puts "  figure check: #{reply.figure_check}"
   end
 end

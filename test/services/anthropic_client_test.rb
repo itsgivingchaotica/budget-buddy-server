@@ -100,4 +100,30 @@ class AnthropicClientTest < ActiveSupport::TestCase
     end
     assert_includes error.message, "test environment"
   end
+
+  ToolUse = Struct.new(:type, :id, :name, :input)
+
+  test "converse (AS1): sends tools and messages, returns plain blocks, checks the cap, logs no text" do
+    sdk = FakeSdk.new { |_p| Message.new([Block.new(:text, SECRET_ANSWER), ToolUse.new(:tool_use, "tu1", "get_week_outlook", {})], Usage.new(50, 9), :tool_use) }
+    log = StringIO.new
+    turn = AnthropicClient.new(sdk:, logger: Logger.new(log)).converse(
+      feature: "assistant", use: :assistant, for_user: users(:one), system: "sys",
+      messages: [{ role: "user", content: SECRET_PROMPT }], tools: [{ name: "get_week_outlook", input_schema: { type: "object" } }]
+    )
+    assert_equal [{ type: "text", text: SECRET_ANSWER }, { type: "tool_use", id: "tu1", name: "get_week_outlook", input: {} }], turn.blocks
+    assert_equal [:tool_use, 50, 9], [turn.stop_reason, turn.input_tokens, turn.output_tokens]
+    assert_equal [{ name: "get_week_outlook", input_schema: { type: "object" } }], sdk.requests.first[:tools]
+    assert_not_includes log.string, SECRET_PROMPT
+    assert_not_includes log.string, SECRET_ANSWER
+    assert_equal [1, 50, 9], AiUsage.find_by(user: users(:one), feature: "assistant").slice(:requests, :input_tokens, :output_tokens).values
+  end
+
+  test "converse: the daily cap is checked before the call; a refusal raises Refused" do
+    sdk = FakeSdk.new { |_p| Message.new([Block.new(:text, "no")], Usage.new(1, 1), :refusal) }
+    client = AnthropicClient.new(sdk:, logger: Logger.new(StringIO.new))
+    args = { feature: "assistant", use: :assistant, for_user: users(:one), system: "s", messages: [], tools: [] }
+    assert_raises(AnthropicClient::Refused) { client.converse(**args) }
+    AiBudget.stub(:used_today, 10**9) { assert_raises(AiBudget::Exceeded) { client.converse(**args) } }
+    assert_equal 1, sdk.requests.size, "no call once the cap is reached"
+  end
 end

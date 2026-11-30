@@ -14,6 +14,8 @@ Rails.application.routes.draw do
       get "onboarding", to: "onboarding#show"
       put "onboarding/answers", to: "onboarding#answers"
       post "onboarding/follow_ups", to: "onboarding#follow_ups" # ON2
+      # AS1/AS2 (coach Q&A): one question, answered with read-only tools (D-036)
+      post "coach/messages", to: "coach#messages"
       # PL1 (plan drafting): the coach's draft plan
       get "plan_proposals/current", to: "plan_proposals#current"
       resources :plan_proposals, only: %i[create update] do

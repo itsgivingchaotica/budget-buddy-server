@@ -295,6 +295,35 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-036 — Coach Q&A details (AS1/AS2)
+
+**Status:** Approved (owner, 2026-11-29). Raised by the Builder before AS1/AS2 (coach Q&A, server #26); spec amended (`SPEC_COACH_QA.md` §2–§5, §9, §10, §12).
+
+1. **Endpoint:** `POST /api/v1/coach/messages`, as in the approved spec; issue #26's `/assistant/messages` was wrong and is corrected. The daily AI cap records coach calls under the existing `assistant` feature.
+2. **Total vs everyday spending:** `get_spending_summary` returns `total_spent` (all spending, bills included) **and** `everyday_spent` (flexible categories plus uncategorized money out, the Plan tab's figure). Both come from one shared AN1 (spending analytics) method, so the coach and the Plan tab can't drift apart. `everyday_spent` is `null` when `category_slug` or `merchant_contains` is set. The coach quotes the total by default and says "in total, bills included"; it uses the everyday figure for plan or budget questions. EV2 (coach Q&A eval) gets a row for this.
+3. **Figure-check rounding:** amounts with cents must match exactly; a whole-dollar amount passes if it equals a tool value rounded **down or up** (for $63.73, "$63" or "$64"), because Home and Plan round in both directions. Whole-number percentages follow the same rule; one-decimal percentages must match exactly. The prompt asks for exact cents, so whole-dollar mentions stay rare. Only two-decimal money strings from tool results count as money values, so an ID or a count can't make an invented amount pass.
+4. **Figure-check counts:** three integer counters on `ai_usage` (`figure_check_passed`, `figure_check_corrected`, `figure_check_fallback`, default 0), added by an additive migration with a tested rollback. Counts only, no text.
+5. **PR order:** AS1/AS2 server PR (#26) → C4 coach screen (client #21) → EV2 (#27). The injection row joins `demo:generate` in the EV2 PR, followed by `demo:reset` and a check that the EV1 golden sets and demo-script figures still hold.
+6. **Builder choices as built (accepted with the AS1/AS2 commit):** another user's `goal_id` gives `not_found` when the tool runs, because the model picks IDs during the conversation; nothing about the other user's goal is sent to Claude. Transaction descriptions are never returned by any tool. An empty final answer gets the fixed fallback. Tool errors aren't listed as sources. The question text is a filtered request parameter.
+7. **Comparing like with like (added 2026-11-29):** `change` compares only the days up to `data_through` with the matching days before (from the 1st within a month → the same days of the previous month, capped at its end; a whole month → the month before; otherwise the same length just before). Totals still cover the whole range, because some accounts have later data. `change` returns the compared days and their total, and the coach names those days and quotes that total beside the change, never the range total. `previous`/`change` are null when the range has no data. The percent is rounded to one decimal (D-028). AN2's summary endpoint uses the same method. Migration rollback for the counters was tested by hand (no automated test), accepted at L0.
+8. **Known gap (MVP):** the figure check covers money and percentages only. Dates and counts (e.g. "7 transactions") rely on the prompt and are checked by EV2; extending the check is a v1 item.
+
+---
+
+## D-037 — Automated simulator tests and walkthrough reports (QA1)
+
+**Status:** Approved (owner, 2026-11-29), including the three recommendations. Handoff: `claude/HANDOFF_CLAUDE_CODE_07.md`.
+
+- **The Builder runs the phone tests:** Maestro flows on the iOS Simulator from `demo:reset`, with a screenshot at every step and an MP4 per run.
+- **The owner reviews a walkthrough:** a local `REPORT.html` per run with the video, a flow map and one card per step (action, screenshot, what to notice, the endpoint → service behind it, pass/fail), plus an optional "try it yourself" checklist and a list of simulator limits.
+- **Issue boxes:** the phone-test box becomes "Simulator run passed (Builder, report path)" and "Walkthrough reviewed (owner)".
+- **Real-phone tests:** only at milestone close (Q1 end-to-end run) and when a report flags a simulator limit.
+- **Videos:** local only and gitignored; 2–4 key screenshots per client PR are committed for the PR's Before/After table.
+- **Simulators:** one iPhone size for every run, plus a small-screen run (iPhone SE) at milestone close.
+- **Login:** a dedicated Kinde test user with demo data only (`ssiobhan.ebert+bbtest@gmail.com`). Kinde sign-in is email code only, so the owner signs in once on the simulator and flows start from that session; if it expires, the Builder stops and asks. The Builder never reads the owner's email. No auth bypass in the app.
+
+---
+
 ## Open questions register
 
 | # | Question | Phase | Status |

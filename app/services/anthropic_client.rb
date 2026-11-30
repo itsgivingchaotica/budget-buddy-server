@@ -90,6 +90,40 @@ class AnthropicClient
     raise Unavailable, "Claude API unreachable (#{e.class.name.demodulize})"
   end
 
+  # AS1 (coach Q&A): one Messages request that may use tools. `messages` are
+  # plain hashes (role + content, as the API takes them); `tools` are tool
+  # definitions (name, description, input_schema). Returns a Turn whose
+  # `blocks` are plain hashes: { type: "text", text: } or { type: "tool_use",
+  # id:, name:, input: }, so the caller can send them back as the next
+  # assistant turn. Same cap check, usage record and logging as `structured`.
+  Turn = Data.define(:blocks, :stop_reason, :model, :input_tokens, :output_tokens)
+
+  def converse(feature:, use:, for_user:, system:, messages:, tools:, max_tokens: 600)
+    AiBudget.check!(for_user, feature)
+    model = self.class.model_for(use)
+    started = monotonic
+    message = sdk.messages.create(model: model.to_sym, max_tokens:, system_: system, messages:, tools:)
+    duration_ms = ((monotonic - started) * 1000).round
+    usage = message.usage
+    AiBudget.record!(for_user, feature, input_tokens: usage&.input_tokens, output_tokens: usage&.output_tokens)
+    log(feature:, model:, input: usage&.input_tokens, output: usage&.output_tokens, duration_ms:, outcome: message.stop_reason)
+    raise Refused, "Claude declined the request" if message.stop_reason == :refusal
+
+    blocks = message.content.filter_map do |block|
+      case block.type
+      when :text then { type: "text", text: block.text }
+      when :tool_use then { type: "tool_use", id: block.id, name: block.name, input: block.input.to_h.transform_keys(&:to_s) }
+      end
+    end
+    Turn.new(blocks:, stop_reason: message.stop_reason, model:, input_tokens: usage&.input_tokens.to_i, output_tokens: usage&.output_tokens.to_i)
+  rescue Anthropic::Errors::APIStatusError => e
+    log(feature:, model:, duration_ms: elapsed_ms(started), outcome: "#{e.class.name.demodulize} #{e.status}")
+    raise Unavailable, "Claude API error (#{e.class.name.demodulize}, HTTP #{e.status})"
+  rescue Anthropic::Errors::APIConnectionError => e
+    log(feature:, model:, duration_ms: elapsed_ms(started), outcome: e.class.name.demodulize)
+    raise Unavailable, "Claude API unreachable (#{e.class.name.demodulize})"
+  end
+
   private
 
   def sdk

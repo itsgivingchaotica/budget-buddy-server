@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_29_100000) do
+ActiveRecord::Schema[7.1].define(version: 2026_11_29_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -42,6 +42,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_29_100000) do
     t.bigint "output_tokens", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "figure_check_passed", default: 0, null: false
+    t.integer "figure_check_corrected", default: 0, null: false
+    t.integer "figure_check_fallback", default: 0, null: false
     t.index ["user_id", "day", "feature"], name: "index_ai_usage_on_user_id_and_day_and_feature", unique: true
     t.check_constraint "feature::text = ANY (ARRAY['categorize'::character varying, 'onboarding'::character varying, 'plan'::character varying, 'assistant'::character varying]::text[])", name: "ai_usage_feature_check"
     t.check_constraint "requests >= 0 AND input_tokens >= 0 AND output_tokens >= 0", name: "ai_usage_counts_check"

@@ -78,6 +78,10 @@ class OwnershipMatrixTest < ActionDispatch::IntegrationTest
     "plan_proposals#update other" => [:patch, -> { api_v1_plan_proposal_url(plan_proposals(:two_draft)) }, { budgets: [] }, :not_found],
     "plan_proposals#approve other" => [:post, -> { approve_api_v1_plan_proposal_url(plan_proposals(:two_draft)) }, nil, :not_found],
 
+    # --- coach (AS1): no ids in the request; tools run as the caller (no AI in tests → 503) ---
+    "coach#messages with another user's id injected" =>
+                                    [:post,   -> { api_v1_coach_messages_url }, -> { { user_id: users(:two).id, messages: [{ role: "user", content: "hi" }] } }, :service_unavailable],
+
     # --- goals (G1) ---------------------------------------------------------------------
     "goals#show other"           => [:get,    -> { api_v1_goal_url(goals(:two_trip)) }, nil, :not_found],
     "goals#update other"         => [:patch,  -> { api_v1_goal_url(goals(:two_trip)) }, { name: "X" }, :not_found],

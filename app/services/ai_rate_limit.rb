@@ -10,8 +10,8 @@
 # SPEC_ONBOARDING_PLAN §6.3) in an in-process memory store: fine for one
 # server; several servers would need a shared store (Redis or similar).
 module AiRateLimit
-  LIMITS = { categorize: 20, plan: 5 }.freeze # requests per window
-  WINDOWS = { categorize: 1.hour, plan: 1.day }.freeze
+  LIMITS = { categorize: 20, plan: 5, coach: 20 }.freeze # requests per window
+  WINDOWS = { categorize: 1.hour, plan: 1.day, coach: 1.hour }.freeze
   WINDOW = 1.hour # the default window
 
   class Limited < StandardError
