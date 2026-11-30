@@ -338,18 +338,6 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
-## D-039 — "By coach" marker, filter and correction from Activity (#22, server #62)
-
-**Status:** Approved (owner, 2026-11-30). Fulfils D-027 change 1 ("the user can always see and override AI decisions"). The Builder found that Activity rows couldn't be tapped, so the override existed only on Review.
-
-- **Filter:** `GET /transactions?source=ai` returns rows Claude categorized that the user hasn't reviewed or corrected; it combines with an account; any other `source` → 422; ownership-matrix row.
-- **Chip:** at the end of the account chips, after a small divider, as an on/off filter that combines with any account. Empty state "Nothing categorized by the coach to check"; selected state announced by VoiceOver; ≥ 44 pt.
-- **Correction (option A):** tapping a "by coach" row opens a **Change category** sheet (Review card style): merchant, date, amount, "Categorized by your coach"; Review's chips (current marked, 1–2 alternatives, More…). A preview endpoint supplies the current category, alternatives and the count, so nothing changes until Save, and Save stays disabled until the count loads. Before saving: "Also updates N other rows from <merchant>". After saving: an Undo toast (now a shared component), the marker goes and the row leaves the filter. MVP: only "by coach" rows are tappable; correcting any Activity row is M3.
-- **Which other rows change:** the merchant's other rows categorized by the coach (including those waiting for review). Never rows the user set, rows set by rules or merchant memory, or rows already in the new category. Undo restores all of them. The same rule now applies to picks on Review.
-- **Rejected:** marker and filter only (B), which would leave D-027 unmet; sending the row back to Review (C), which changes it away from where the user tapped.
-
----
-
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |
