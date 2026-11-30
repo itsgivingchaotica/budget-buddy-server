@@ -6,6 +6,7 @@ class Demo::HomeStateTest < ActiveSupport::TestCase
 
   setup do
     @user = users(:one)
+    @user.update_columns(email: "one+bbtest@example.com") # a test login (QA1: demo accounts only)
     { "groceries" => 1, "dining-out" => 2, "transportation" => 3, "entertainment" => 4, "clothing" => 5 }.each do |slug, pos|
       Category.create!(name: slug.titleize, slug:, kind: "spending", fixed_variable: "variable", active: true, position: pos)
     end
@@ -24,7 +25,8 @@ class Demo::HomeStateTest < ActiveSupport::TestCase
     assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "normal", email: @user.email, env: "test") }
     assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "normal", email: @user.email, env: "production") }
     assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "party", email: @user.email, env: "development") }
-    assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "normal", email: "nobody@example.invalid", env: "development") }
+    assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "normal", email: "nobody+bbtest@example.invalid", env: "development") }
+    assert_raises(Demo::HomeState::Refused) { Demo::HomeState.call(state: "normal", email: users(:two).email, env: "development") }
   end
 
   test "normal, over and no_plan give the promised Home, and each run replaces the last" do

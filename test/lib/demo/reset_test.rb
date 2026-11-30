@@ -37,8 +37,15 @@ class Demo::ResetTest < ActiveSupport::TestCase
     assert_equal before, @demo.transactions.count
   end
 
-  test "another account is reset only when named by email, and its corrections and pairs go too" do
+  test "a real account is refused even when named; a test login tagged +bbtest is reset, its corrections and pairs too" do
+    real = users(:two)
+    assert_no_difference -> { Transaction.count } do
+      error = assert_raises(Demo::Reset::Refused) { Demo::Reset.call(env: "development", email: real.email) }
+      assert_includes error.message, "only on a demo account"
+    end
+
     owner = users(:one)
+    owner.update_columns(email: "one+bbtest@example.com")
     groceries = Category.find_by!(slug: "groceries")
     t = accounts(:one_checking).transactions.create!(posted_on: Date.new(2026, 11, 3), amount: "-4.00", description: "ZQX", needs_review: true)
     Categorization::Correction.apply(user: owner, transaction: t, category: groceries)
@@ -52,7 +59,7 @@ class Demo::ResetTest < ActiveSupport::TestCase
   end
 
   test "an unknown email is refused" do
-    assert_raises(Demo::Reset::Refused) { Demo::Reset.call(env: "development", email: "nobody@example.com") }
+    assert_raises(Demo::Reset::Refused) { Demo::Reset.call(env: "development", email: "nobody+bbtest@example.com") }
   end
 
   test "the demo account resets even after corrections and confirmed transfers" do

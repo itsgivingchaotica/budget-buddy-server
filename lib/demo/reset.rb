@@ -3,9 +3,9 @@ module Demo
   # demo:seed (or a re-import in the app) can load it again, e.g. after a
   # categorization change.
   #
-  # Guards: runs only in development. By default it touches only the demo
-  # account (demo.user@example.com); another account must be named
-  # explicitly by email (USER_EMAIL=...), e.g. the developer's own login.
+  # Guards (Demo::Account): runs only in development and only on a demo
+  # account: the demo user by default, or a test login tagged "+bbtest"
+  # named by email (USER_EMAIL=...). A real account is refused.
   # Deletes that user's transfer links (TR1), category corrections (C2b),
   # transactions, imports and merchant rules; keeps the user, accounts,
   # financial profile and AI usage rows (today's AI spend still counts
@@ -18,7 +18,7 @@ module Demo
     module_function
 
     def call(env: Rails.env, email: DEMO_EMAIL)
-      raise Refused, "demo:reset runs only in development (this is #{env})" unless env.to_s == "development"
+      Account.check!("reset", email:, env:, error: Refused) # development, demo accounts only (QA1)
 
       user = User.find_by_email_ci(email)
       if user.nil?

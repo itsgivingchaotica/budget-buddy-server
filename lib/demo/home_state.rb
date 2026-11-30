@@ -19,8 +19,8 @@ module Demo
   #
   # Every run first removes what an earlier run made (the user's budgets,
   # bills and goals, and the week rows it imported), so a state replaces the
-  # previous one. Guards as demo:reset: development only; the demo user by
-  # default, another account only when named explicitly by email.
+  # previous one. Guards as demo:reset (Demo::Account): development only; the
+  # demo user by default, or another demo account (tagged +bbtest) named by email.
   module HomeState
     STATES = %w[no_plan normal over plan].freeze
     # "plan": extra rows on the month's 1st (dining, clothing; the transfer
@@ -41,7 +41,7 @@ module Demo
     module_function
 
     def call(state:, email: Reset::DEMO_EMAIL, env: Rails.env, now: Time.current)
-      raise Refused, "demo:home_state runs only in development (this is #{env})" unless env.to_s == "development"
+      Account.check!("home_state", email:, env:, error: Refused)
       raise Refused, "unknown state #{state.inspect}; use one of #{STATES.join(', ')}" unless STATES.include?(state.to_s)
 
       user = User.find_by_email_ci(email)
