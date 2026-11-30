@@ -9,11 +9,17 @@ module Coach
   #   percent with a decimal (12.5%) equals a tool percent to one decimal
   #   whole percent      (12%)      a tool percent rounded down or up
   #
+  # Amounts with cents count even without "$" ("941.62"): they must equal a
+  # tool value to the cent.
   # Signs don't matter ("$12.10 less" states the size of a -12.10 change).
   # Percent values are the tool fields named like a percent (percent, apr);
   # money values are the other two-decimal strings (never ids or counts).
   module FigureCheck
     MONEY = /(?<!\w)-?\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?!\d)/
+    # An amount written without "$" but with cents ("941.62", "1,686.40") is
+    # still money and must be checked (found by the C4 simulator run). Not after
+    # "$" (MONEY has it), not a percentage, not part of a longer number or date.
+    BARE_MONEY = /(?<![\w.,$])(?<!\$\s)(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})(?![\d.]|\s?%)/
     PERCENT = /(?<![\w.])(\d+(?:\.\d+)?)\s?%/
     PERCENT_KEY = /percent|apr/
 
@@ -27,6 +33,10 @@ module Coach
         amount = BigDecimal("#{whole.delete(',')}#{cents}")
         ok = cents ? money.any? { |v| v == amount } : money.any? { |v| v.floor == amount || v.ceil == amount }
         bad << Regexp.last_match[0].strip unless ok
+      end
+      text.to_s.scan(BARE_MONEY) do |whole, cents|
+        amount = BigDecimal("#{whole.delete(',')}#{cents}")
+        bad << Regexp.last_match[0] unless money.any? { |v| v == amount }
       end
       text.to_s.scan(PERCENT) do |(number)|
         value = BigDecimal(number)

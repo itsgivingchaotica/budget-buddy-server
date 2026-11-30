@@ -32,6 +32,14 @@ class Coach::FigureCheckTest < ActiveSupport::TestCase
     assert_equal ["$5", "$7"], bad("You made $5 purchases for goal $7.")
   end
 
+  test "amounts with cents but no $ are still checked (found by the C4 simulator run)" do
+    assert_empty bad("Everyday spending is at 186.40 so far, 1,686.40 in total.")
+    assert_equal ["941.62", "1,234.56"], bad("Everyday spending is at 941.62, or 1,234.56 with bills.")
+    assert_equal ["$186.41"], bad("You spent $186.41."), "a $ amount is checked once, not twice"
+    assert_equal ["$ 186.41"], bad("You spent $ 186.41.")
+    assert_empty bad("That's 12.40% less, on 2026-11-29, version 1.2.3, 5 transactions."), "percentages, dates and counts aren't money"
+  end
+
   test "an answer with no figures passes; an invented figure is caught" do
     assert_empty bad("You're doing well this week.")
     assert_equal ["$500.00", "30%"], bad("You could save $500.00, about 30% more.")

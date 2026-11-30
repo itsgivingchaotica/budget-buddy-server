@@ -108,12 +108,23 @@ module Coach
       case name
       when "get_spending_summary"
         what = result["category"] ? "Spending on #{Category.find_by(slug: result['category'])&.name}" : (result["merchant_contains"] ? "Spending at “#{result['merchant_contains']}”" : "Spending")
-        "#{what} · #{short(result['from'], today)}–#{short(result['to'], today)}#{through}"
+        "#{what} · #{range(result['from'], result['to'], today)}#{through}"
       when "get_budget_vs_actual" then "Budgets · #{Date.parse("#{result['month']}-01").strftime('%B')}#{through}"
-      when "get_week_outlook" then "This week · #{short(result.dig('week', 'start'), today)}–#{short(result.dig('week', 'end'), today)}#{through}"
+      when "get_week_outlook" then "This week · #{range(result.dig('week', 'start'), result.dig('week', 'end'), today)}#{through}"
       when "get_goal_status" then result["goals"]&.size == 1 ? "Goal · #{result['goals'].first['name']}" : "Goals"
       else name
       end
+    end
+
+    # "Nov 1–29" within one month (SPEC_COACH_QA §5's example), else "Oct 27–Nov 2".
+    def self.range(from_iso, to_iso, today)
+      from = Date.parse(from_iso.to_s)
+      to = Date.parse(to_iso.to_s)
+      return "#{short(from_iso, today)}–#{to.day}" if from.year == to.year && from.month == to.month
+
+      "#{short(from_iso, today)}–#{short(to_iso, today)}"
+    rescue Date::Error
+      "#{short(from_iso, today)}–#{short(to_iso, today)}"
     end
 
     def self.short(iso, today)

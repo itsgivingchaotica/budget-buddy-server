@@ -45,7 +45,7 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     client = FakeClient.new([SUMMARY], text("You've spent $186.40 on Dining Out so far this month."))
     reply = ask(client)
     assert_equal ["You've spent $186.40 on Dining Out so far this month.", "passed"], [reply.reply, reply.figure_check]
-    assert_equal [{ tool: "get_spending_summary", label: "Spending on Dining Out · Nov 1–Nov 26 · data through Nov 5" }], reply.sources
+    assert_equal [{ tool: "get_spending_summary", label: "Spending on Dining Out · Nov 1–26 · data through Nov 5" }], reply.sources
     second = client.calls.last[:messages]
     assert_equal "tool_result", second.last[:content].first[:type]
     assert_equal "186.40", JSON.parse(second.last[:content].first[:content])["total_spent"], "the tool ran as this user"
@@ -63,7 +63,7 @@ class Coach::ConversationTest < ActiveSupport::TestCase
   test "fallback: still wrong after the correction → a fixed answer from Rails' figures; never an unchecked figure" do
     client = FakeClient.new([SUMMARY], text("You spent $200."), text("You spent $190."))
     reply = ask(client)
-    assert_equal ["Here's what I found for Nov 1–Nov 26: you spent $186.40 in total, bills included.", "fallback"], [reply.reply, reply.figure_check]
+    assert_equal ["Here's what I found for Nov 1–26: you spent $186.40 in total, bills included.", "fallback"], [reply.reply, reply.figure_check]
     assert_empty Coach::FigureCheck.unmatched(reply.reply, [JSON.parse(JSON.generate(Coach::Tools.new(@user, now: NOW).run("get_spending_summary", SUMMARY[:input])))])
     assert_equal 1, counts["figure_check_fallback"]
   end
@@ -85,6 +85,22 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     assert_equal "not_found", JSON.parse(client.calls.last[:messages].last[:content].first[:content])["error"]
     assert_equal [[], "passed"], [reply.sources, reply.figure_check], "an error result isn't a source"
     assert_raises(AnthropicClient::Unavailable) { ask(FakeClient.new(AnthropicClient::Unavailable.new("down"))) }
+  end
+
+  test "actions (§7, C4): make_plan only when a budget check in this answer found no plan; decided by code" do
+    budgets = { type: "tool_use", id: "b", name: "get_budget_vs_actual", input: { "month" => "2026-11" } }
+    @user.category_budgets.delete_all
+    no_plan = ask(FakeClient.new([budgets], text("You don't have a plan for November yet.")))
+    assert_equal [["make_plan"], "passed"], [no_plan.actions, no_plan.figure_check]
+
+    assert_equal [], ask(FakeClient.new([SUMMARY], text("You've spent $186.40 on Dining Out so far this month."))).actions, "no budget check, no action"
+    assert_equal [], ask(FakeClient.new(text("Hi! Ask me about your money."))).actions
+    bad_month = { type: "tool_use", id: "x", name: "get_budget_vs_actual", input: { "month" => "November" } }
+    assert_equal [], ask(FakeClient.new([bad_month], text("Which month did you mean?"))).actions, "a tool error isn't 'no plan'"
+
+    @user.category_budgets.create!(category: @dining, amount: "200", effective_from: Date.new(2026, 11, 1))
+    assert_equal [], ask(FakeClient.new([budgets], text("You're under budget."))).actions, "a plan exists"
+    assert_equal [], ask(FakeClient.new(AnthropicClient::Refused.new("no"))).actions
   end
 
   test "the messages the app may send (§6): at most 10, each ≤ 2,000 characters, the question last and ≤ 500" do
@@ -118,7 +134,7 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     assert_includes system, "write them as month and day, like \"Nov 15\" for 2026-11-15"
     assert_includes system, "add the year only when it isn't 2026"
     assert_includes system, "Never write a date as YYYY-MM-DD."
-    assert_includes system, "with exact cents"
+    assert_includes system, "always with a $ sign and exact cents"
     assert_includes system, "say it's everyday spending"
   end
 

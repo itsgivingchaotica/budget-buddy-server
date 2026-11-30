@@ -1,7 +1,7 @@
 # AS1/AS2 (coach Q&A), SPEC_COACH_QA §7 with D-036 (coach Q&A details):
 #
 #   POST /coach/messages  { messages: [{ role, content }, …] }  (the last is the question)
-#   200 { reply, sources: [{ tool, label }], figure_check: passed | corrected | fallback }
+#   200 { reply, sources: [{ tool, label }], figure_check: passed | corrected | fallback, actions: [] | ["make_plan"] }
 #   422 invalid (empty or too-long question, too many messages)
 #   429 rate_limited (20 an hour) or ai_cap_reached, with a friendly message
 #   503 coach_unavailable (Claude error or timeout); everything else keeps working
@@ -18,7 +18,7 @@ class Api::V1::CoachController < ApplicationController
   def messages
     AiRateLimit.hit!(current_user, :coach)
     reply = Coach::Conversation.call(current_user, messages: params.permit!.to_h["messages"])
-    render json: { reply: reply.reply, sources: reply.sources, figure_check: reply.figure_check }
+    render json: { reply: reply.reply, sources: reply.sources, figure_check: reply.figure_check, actions: reply.actions }
   rescue Coach::Conversation::Invalid => e
     render json: { error: "invalid", errors: e.errors }, status: :unprocessable_entity
   rescue AiRateLimit::Limited => e
