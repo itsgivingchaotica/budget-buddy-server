@@ -134,7 +134,8 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     assert_includes system, "write them as month and day, like \"Nov 15\" for 2026-11-15"
     assert_includes system, "add the year only when it isn't 2026"
     assert_includes system, "Never write a date as YYYY-MM-DD."
-    assert_includes system, "always with a $ sign and exact cents"
+    assert_includes system, 'always with a $ sign, exact cents and thousands commas, like "$2,949.03"'
+    assert_includes system, 'Never hedge an exact figure: no "about", "around", "roughly" or "approximately" before an amount from a tool.'
     assert_includes system, "say it's everyday spending"
   end
 

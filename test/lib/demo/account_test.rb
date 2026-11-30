@@ -5,6 +5,7 @@ require "test_helper"
 class Demo::AccountTest < ActiveSupport::TestCase
   test "a demo account is the demo user or a login tagged +bbtest; anything else is real" do
     assert_includes Demo::Account::BUILT_IN, Evals::Categorization::EMAIL, "EV1 resets its eval user"
+    assert_includes Demo::Account::BUILT_IN, Evals::Coach::EMAIL, "EV2 resets its eval user"
     ["demo.user@example.com", " Demo.User@Example.com ", "eval.user@example.com", "sam+bbtest@example.com", "Sam+BBTest@Example.org"].each do |email|
       assert Demo::Account.demo?(email), email
     end
