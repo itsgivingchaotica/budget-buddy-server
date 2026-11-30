@@ -1504,10 +1504,15 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - Tests: `figure_check_test.rb` (5), `tools_test.rb` (6), `conversation_test.rb` (7), `coach_test.rb` (4), `anthropic_client_test.rb` (+2), ownership-matrix row. Server suite **662 pass**; mutation checks 21/21 caught.
 
 
-### QA1 (simulator tests and walkthrough reports), server side #51 — in progress (2026-11-29)
+### QA1 (simulator tests and walkthrough reports) #51 + client #39 — in review (2026-11-29)
 
 - Branch `chore/qa1-demo-guard` (closes #51; client side budget-buddy-native#39). D-037 (automated simulator tests and walkthrough reports), handoff #07.
 - **Demo-account guard (`Demo::Account`):** the tasks that delete or replace data (`demo:reset`, `demo:seed`, `demo:home_state`, `demo:onboarding_state`, `demo:sample_plan`) run only in development and only on a demo account: a built-in synthetic account (the demo user, EV1's eval user) or a test login whose address carries the `+bbtest` tag. A real account is refused even when named; `demo:seed` no longer runs in test. The tag is checked, never a full address: the test user's email lives only in `bb-client/.env.local` (`E2E_USER_EMAIL`). `demo:reset` prints "USER_EMAIL", not the address.
 - Docs: QA1 in the glossary; the test user's email removed from D-037 and handoff #07 (history not rewritten).
 - Tests: `test/lib/demo/account_test.rb` (4: which addresses are demo accounts; seed refused outside development and for a real account; seed targets), reset and state-task tests moved to a tagged test login plus a real-account refusal each. Server suite **671 pass**; mutation checks 7/7 caught (one needed an added address: the tag after the `@`).
 - **Tech debt (L1):** replace the `+bbtest` email check with an explicit demo flag on the user (e.g. `users.demo_account`, set only by a development task), so being a demo account doesn't depend on how an address is spelled.
+- **Client side (budget-buddy-native#39, branch `chore/simulator-tests`):** Maestro 2.13.0 and `openjdk@17` from Homebrew (the Temurin installer needed a password, and Homebrew's JDK was already installed); the SDK 54 development build for the iPhone 16 simulator (iOS 18.6); `bin/e2e`, `.maestro/` (`smoke`, `_signed-in`, `home`, `plan`, their `notes.json`, `expected.rb`, README), `scripts/e2e-report.mjs` with its logic in `scripts/e2e-report-lib.js`; `/test-runs` gitignored; the task template's two new boxes (D-037). Each run reads the figures the screen should show from the server for that day, so flows don't break when the month or week changes.
+- **Runs:** `bin/e2e --task QA1 home plan` passed twice in a row from `demo:reset` (home 4 steps, plan 7; videos 0.3–0.6 MB). Owner reviewed the walkthrough (2026-11-29). Each `demo:seed` sends about 150 rows to Claude for categorization (about $0.002 per run).
+- **Client tests:** `__tests__/e2eReport.test.js` (6: env parsing, filling figures, HTML escaping, step statuses for passing, failed and missing steps); client suite **131 pass**; TypeScript baseline 48; mutation checks 6/6 caught.
+- **Found by the run:** server #52 (the details sheet's "imported through" date in YYYY-MM-DD form) and client #40 (VoiceOver doesn't read the weekly allowance on Home).
+- **Disk:** the simulator build took about 5 GB (Xcode's module cache, 3.7 GB, cleared first with the owner's OK).
