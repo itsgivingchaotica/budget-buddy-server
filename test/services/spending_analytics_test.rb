@@ -35,11 +35,50 @@ class SpendingAnalyticsTest < ActiveSupport::TestCase
     assert_equal [b("0"), b("0"), 0], s.values_at(:total_spent, :total_income, :transaction_count)
   end
 
-  test "the previous period has the same length, and the change is against it" do
+  test "past data_through, the change compares only the days with data, with the same days the month before (D-036)" do
     s = SpendingAnalytics.summary(@user, from: d("2026-11-01"), to: d("2026-11-26"))
-    # Oct 6-31: groceries 420; dining's +20 refund alone floors at 0
-    assert_equal({ from: d("2026-10-06"), to: d("2026-10-31"), total_spent: b("420"), total_income: b("0") }, s[:previous])
-    assert_equal({ amount: b("995"), percent: b("236.9") }, s[:change])
+    # Data through Nov 20. The total still counts Nov 21-26 (the Nov 25 late fee): 1,415.
+    # Compared: Nov 1-20 = rent 1200 + groceries 150 - 30 + dining 40 + personal care 25 + uncategorized 18 = 1,403
+    # against Oct 1-20 = rent 1200 + dining 100 - 20 + groceries 420 + the fixture coffee 4.50 = 1,704.50.
+    # 1,403 - 1,704.50 = -301.50; -301.50 / 1,704.50 = -17.69% → -17.7.
+    assert_equal b("1415"), s[:total_spent]
+    assert_equal({ from: d("2026-10-01"), to: d("2026-10-20"), total_spent: b("1704.50"), total_income: b("3000") }, s[:previous])
+    assert_equal({ from: d("2026-11-01"), to: d("2026-11-20"), spent: b("1403"), amount: b("-301.50"), percent: "-17.7" }, s[:change])
+  end
+
+  test "the period compared: a whole month → the month before; other ranges → the same length just before" do
+    # Oct (all before Nov 20): 1,704.50 + Oct 21-31 nothing = 1,704.50 against all of Sep: 1200 + 380 + 70 = 1,650.
+    # 54.50 / 1,650 = 3.30% → 3.3.
+    oct = SpendingAnalytics.summary(@user, from: d("2026-10-01"), to: d("2026-10-31"))
+    assert_equal [d("2026-09-01"), d("2026-09-30"), b("1650")], oct[:previous].values_at(:from, :to, :total_spent)
+    assert_equal [b("1704.50"), b("54.50"), "3.3"], oct[:change].values_at(:spent, :amount, :percent)
+
+    # Nov 10-26, cut to Nov 10-20 (11 days) → Oct 30-Nov 9: rent 1200 + groceries 150 = 1,350.
+    # Nov 10-20: groceries' +30 refund alone floors at 0, dining 40, personal care 25, uncategorized 18 = 83.
+    mid = SpendingAnalytics.summary(@user, from: d("2026-11-10"), to: d("2026-11-26"))
+    assert_equal [d("2026-10-30"), d("2026-11-09"), b("1350")], mid[:previous].values_at(:from, :to, :total_spent)
+    assert_equal [d("2026-11-20"), b("83"), b("-1267")], mid[:change].values_at(:to, :spent, :amount)
+
+    # The month before is longer: all of Sep → all of Aug, Aug 31 included: groceries 100 + 300 + dining 50 = 450.
+    sep = SpendingAnalytics.summary(@user, from: d("2026-09-01"), to: d("2026-09-30"))
+    assert_equal [d("2026-08-01"), d("2026-08-31"), b("450")], sep[:previous].values_at(:from, :to, :total_spent)
+
+    # The month before is shorter: Mar 1-30 → Feb 1-28 (capped at its end).
+    mar = SpendingAnalytics.summary(@user, from: d("2026-03-01"), to: d("2026-03-30"))
+    assert_equal [d("2026-02-01"), d("2026-02-28")], mar[:previous].values_at(:from, :to)
+  end
+
+  test "the change percent is a one-decimal string, as the app shows it (D-028); never \"-0.0\"" do
+    pct = ->(before, now) { SpendingAnalytics.send(:percent_change, b(before), b(now)) }
+    assert_equal "-5.4", pct.("3118.21", "2949.03"), "-169.18 / 3,118.21 = -5.425% → -5.4"
+    assert_equal "0.0", pct.("1000", "999.99"), "-0.001% rounds to 0.0, not -0.0"
+    assert_equal "12.0", pct.("100", "112")
+    assert_nil pct.("0", "50"), "nothing before → no percent"
+  end
+
+  test "no data in the range (after data_through) → nothing to compare" do
+    s = SpendingAnalytics.summary(@user, from: d("2026-11-21"), to: d("2026-11-26"))
+    assert_equal [b("12"), nil, nil], s.values_at(:total_spent, :previous, :change), "the Nov 25 late fee still counts in the total"
   end
 
   test "summary for one category, and nothing before the data" do

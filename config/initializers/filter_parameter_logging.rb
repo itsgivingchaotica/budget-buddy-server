@@ -9,5 +9,7 @@ Rails.application.config.filter_parameters += [
   # :amount also covers target_amount, :balance covers starting_balance and
   # balance_after, :name covers first_name/last_name, :payment covers
   # monthly_payment.
-  :amount, :balance, :payment, :apr, :name, :note, :description, :merchant, :email, :budgets
+  :amount, :balance, :payment, :apr, :name, :note, :description, :merchant, :email, :budgets,
+  # AS2 (coach Q&A limits): the coach's question and earlier messages.
+  :content
 ]

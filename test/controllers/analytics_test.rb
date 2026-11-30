@@ -23,8 +23,9 @@ class AnalyticsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal ["1415.00", "3001.00", "18.00", 10], body.values_at("total_spent", "total_income", "uncategorized", "transaction_count")
     assert_equal({ "category" => "rent", "name" => "Rent", "spent" => "1212.00" }, body["categories"].first)
-    assert_equal({ "amount" => "995.00", "percent" => "236.90" }, body["change"])
-    assert_equal ["2026-10-06", "420.00"], body["previous"].values_at("from", "total_spent")
+    # data through Nov 20: Nov 1–20 (1,403) against Oct 1–20 (1,704.50), D-036
+    assert_equal({ "from" => "2026-11-01", "to" => "2026-11-20", "spent" => "1403.00", "amount" => "-301.50", "percent" => "-17.7" }, body["change"])
+    assert_equal ["2026-10-01", "2026-10-20", "1704.50"], body["previous"].values_at("from", "to", "total_spent")
     assert_equal ["2026-08-01", "2026-11-20"], body.values_at("data_from", "data_through")
     assert_equal "40.00", call(api_v1_analytics_summary_url(from: "2026-11-01", to: "2026-11-26", category: "dining-out"))["total_spent"]
   end

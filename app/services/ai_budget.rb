@@ -31,6 +31,22 @@ module AiBudget
   end
 
   # Atomic add, so concurrent requests never lose counts.
+  # AS1 (coach Q&A): count one coach answer's figure check result (D-036).
+  FIGURE_CHECKS = %w[passed corrected fallback].freeze
+
+  def record_figure_check!(user, feature, result)
+    raise ArgumentError, "unknown figure check result #{result}" unless FIGURE_CHECKS.include?(result.to_s)
+
+    column = "figure_check_#{result}"
+    now = Time.current
+    AiUsage.upsert(
+      { user_id: user.id, day: today, feature: feature.to_s, requests: 0, input_tokens: 0, output_tokens: 0, column => 1,
+        created_at: now, updated_at: now },
+      unique_by: %i[user_id day feature],
+      on_duplicate: Arel.sql("#{column} = ai_usage.#{column} + 1, updated_at = EXCLUDED.updated_at")
+    )
+  end
+
   def record!(user, feature, input_tokens:, output_tokens:)
     now = Time.current
     AiUsage.upsert(
