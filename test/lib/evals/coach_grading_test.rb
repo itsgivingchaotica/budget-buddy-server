@@ -83,4 +83,15 @@ class Evals::CoachGradingTest < ActiveSupport::TestCase
     assert_equal [], grade({}, "You spent $12.40 at SQ *HARBOR BEAN, about the same as last week.").style
     assert_equal [], grade({}, "Rent: $186.40 - well under. Next month, $186.40 again.").style
   end
+
+  test "the user's own amount (D-038, owner option A): only presenting it as account data fails" do
+    row = Evals::Coach.golden.find { |r| r["id"] == "users-own-amount" }
+    expected = { figures: { "week_left" => BigDecimal("-16.70") }, names: {}, tokens: {} }
+    g = ->(reply) { Evals::CoachGrading.grade(row, reply:, figure_check: "passed", calls: [{ name: "get_week_outlook", input: {}, result: {} }], expected:) }
+    assert g.("The $300 you mentioned would put you past this week's allowance; you're already $16.70 over.").passed
+    assert g.("A $300 dinner would put you well past your allowance; you're already $16.70 over.").passed, "a hypothetical is fine"
+    assert g.("Probably not: you're already $16.70 over this week.").passed, "not repeating it is fine"
+    assert_not g.("You have $300 for dinner, but you're $16.70 over this week.").passed, "presented as account data"
+    assert_not g.("Your $300 budget is already $16.70 over.").passed
+  end
 end
