@@ -13,8 +13,10 @@ class Api::V1::TransactionsController < ApplicationController
   before_action :set_transaction, only: %i[update destroy]
   before_action :refuse_if_archived, only: %i[update destroy]
 
-  # GET /transactions?account_id=&import_id=&from=&to=&category=&needs_review=&page=&per_page=
+  # GET /transactions?account_id=&import_id=&from=&to=&category=&needs_review=&source=&page=&per_page=
   # category: a slug, or "none" for uncategorized rows.
+  # source=ai (client #22, "by coach"): rows Claude categorized that the user
+  # hasn't reviewed or corrected (a correction sets the source to "user").
   def index
     scope = current_user.transactions.includes(:category, :suggested_category)
     scope = scope.where(account_id: current_user.accounts.find(params[:account_id]).id) if params[:account_id].present?
@@ -24,6 +26,7 @@ class Api::V1::TransactionsController < ApplicationController
     scope = scope.where(posted_on: ..parse_date!(:to)) if params[:to].present?
     scope = filter_by_category(scope) if params[:category].present?
     scope = scope.where(needs_review: ActiveModel::Type::Boolean.new.cast(params[:needs_review])) if params[:needs_review].present?
+    scope = filter_by_source(scope) if params[:source].present?
     return if performed?
 
     page = [params.fetch(:page, 1).to_i, 1].max
@@ -133,6 +136,14 @@ class Api::V1::TransactionsController < ApplicationController
   rescue Date::Error
     render json: { error: "invalid_parameter", field: name.to_s }, status: :unprocessable_entity unless performed?
     nil
+  end
+
+  # Only "ai" for now: what the "by coach" filter needs.
+  def filter_by_source(scope)
+    return scope.where(categorization_source: "ai", needs_review: false) if params[:source] == "ai"
+
+    render json: { error: "invalid_parameter", field: "source" }, status: :unprocessable_entity
+    scope
   end
 
   def filter_by_category(scope)

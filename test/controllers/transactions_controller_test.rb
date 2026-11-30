@@ -45,6 +45,27 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [@nov[1].id], list(needs_review: "true")["transactions"].map { |t| t["id"] }
   end
 
+  test "source=ai: rows Claude categorized and the user hasn't reviewed or corrected (by coach, client #22)" do
+    ai = @account.transactions.create!(posted_on: Date.new(2026, 11, 6), amount: "-12.40", description: "SQ *HARBOR BEAN",
+                                       category: @groceries, categorization_source: "ai", confidence: "0.91")
+    @account.transactions.create!(posted_on: Date.new(2026, 11, 7), amount: "-30", description: "Unsure", suggested_category: @groceries,
+                                  categorization_source: "none", needs_review: true)
+    @account.transactions.create!(posted_on: Date.new(2026, 11, 9), amount: "-22", description: "AI but unsure", category: @groceries,
+                                  categorization_source: "ai", needs_review: true) # still in review: not "by coach" yet
+    corrected = @account.transactions.create!(posted_on: Date.new(2026, 11, 8), amount: "-8", description: "Fixed",
+                                              category: @groceries, categorization_source: "user")
+    accounts(:two_checking).transactions.create!(posted_on: Date.new(2026, 11, 6), amount: "-5", description: "Theirs",
+                                                 category: @groceries, categorization_source: "ai")
+    body = list(source: "ai")
+    assert_equal [[ai.id, "ai"]], body["transactions"].map { |t| [t["id"], t["categorization_source"]] }
+    assert_equal 1, body["total"]
+    assert_not_includes body["transactions"].map { |t| t["id"] }, corrected.id
+    assert_equal [ai.id], list(source: "ai", account_id: @account.id)["transactions"].map { |t| t["id"] }, "combines with an account"
+    list(source: "rule")
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => "invalid_parameter", "field" => "source" }, response.parsed_body)
+  end
+
   test "bad filters are 422" do
     list(from: "11/01/2026")
     assert_response :unprocessable_entity
