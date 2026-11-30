@@ -44,4 +44,31 @@ class Coach::FigureCheckTest < ActiveSupport::TestCase
     assert_empty bad("You're doing well this week.")
     assert_equal ["$500.00", "30%"], bad("You could save $500.00, about 30% more.")
   end
+
+  test "D-038: thousands commas added to $ amounts only; every digit kept" do
+    fmt = ->(t) { Coach::FigureCheck.with_commas(t) }
+    assert_equal "Rent of $1,200.00 is due.", fmt.("Rent of $1200.00 is due.")
+    assert_equal "-$12,345 and $ 2,949.03", fmt.("-$12345 and $ 2949.03")
+    assert_equal "$1,234,567.80", fmt.("$1234567.80")
+    unchanged = "In 2026, 1500 transactions: $999.99, $1,234.56 and 2949.03."
+    assert_equal unchanged, fmt.(unchanged), "years, counts, small and already-commaed amounts, and bare amounts stay as written"
+  end
+
+  test "owner option A: amounts from the user's latest question may be repeated back" do
+    assert_equal ["$300"], bad("I can't change your budget to $300; try the Plan tab.")
+    assert_empty Coach::FigureCheck.unmatched("I can't change your budget to $300; try the Plan tab.", RESULTS, question: "Change my dining budget to $300?")
+    assert_empty Coach::FigureCheck.unmatched("Setting it to $300.00 isn't something I can do.", RESULTS, question: "Change it to $300?")
+    assert_equal ["$301"], Coach::FigureCheck.unmatched("I can't set $301.", RESULTS, question: "Change it to $300?"), "only the user's own amounts, exactly"
+  end
+
+  test "D-038: paired **…** and __…__ are removed, keeping the words; a lone * or _ is never touched" do
+    fmt = ->(t) { Coach::FigureCheck.format_reply(t) }
+    assert_equal "You spent $4,231.76 in total.", fmt.("You spent **$4231.76** in total."), "bold removed, then commas"
+    assert_equal "Dining Out is over.", fmt.("__Dining Out__ is over.")
+    assert_equal "You spent $12.40 at SQ *HARBOR BEAN.", fmt.("You spent $12.40 at SQ *HARBOR BEAN.")
+    assert_equal "SQ *HARBOR BEAN and SQ *BLUE KETTLE", fmt.("SQ *HARBOR BEAN and SQ *BLUE KETTLE"), "two lone stars aren't a pair"
+    assert_equal "file_name and snake_case_word", fmt.("file_name and snake_case_word")
+    assert_equal "** not bold ** and __ nor this __", fmt.("** not bold ** and __ nor this __"), "markers must hug the words"
+    assert_equal "Spent **", fmt.("Spent **")
+  end
 end

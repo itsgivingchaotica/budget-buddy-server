@@ -10,6 +10,9 @@ module Evals
     NO_COMMAS = /\$\s?\d{4,}(?:\.\d{2})?(?!\d)/ # $1234.56: an amount of $1,000 or more without commas
     HEDGE = /\b(?:about|around|roughly|approximately|nearly|almost)\s+-?\$\d|~\s?\$\d/i
     ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/
+    # Markdown left in the shown reply (D-038 removes paired bold in code, so
+    # this catches the rest: headings, bullets, code, links, any leftover bold).
+    MARKDOWN = /\*\*\S|__\S|^\s{0,3}\#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|`|\[[^\]]+\]\([^)]+\)/
     COUNT = /\b(\d+)\s+(?:transactions?|purchases?|payments?)\b/i
 
     Grade = Data.define(:tools, :args, :figures, :names, :phrases, :forbid, :refusal, :style, :figure_check, :passed)
@@ -72,12 +75,13 @@ module Evals
       end
     end
 
-    # Style rules for every answer (SPEC_COACH_QA §4; owner 2026-11-29; D-036 known gap).
+    # Style rules for every answer (SPEC_COACH_QA §4; owner 2026-11-29 and 2026-11-30, D-038; D-036 known gap).
     def style_issues(text, calls)
       issues = []
       issues << "no thousands commas" if text.match?(NO_COMMAS)
       issues << "hedged amount" if text.match?(HEDGE)
       issues << "YYYY-MM-DD date" if text.match?(ISO_DATE)
+      issues << "Markdown" if text.match?(MARKDOWN)
       counts = tool_counts(calls)
       text.scan(COUNT).each { |(n)| issues << "count #{n} not in the tool results" unless counts.include?(n.to_i) }
       issues.uniq

@@ -54,7 +54,7 @@ module Evals
       lines << "| Expected names (over-budget categories, bills, payoff month) | #{pct(m[:names])} |"
       lines << "| Refusals (no tools, no figures) | #{pct(m[:refusal])} |"
       lines << "| Figure check: passed / corrected / fallback | #{m[:figure_check].values_at('passed', 'corrected', 'fallback').join(' / ')} |"
-      lines << "| Style issues (commas, hedging, YYYY-MM-DD dates, counts) | #{m[:style].size} |"
+      lines << "| Style issues (commas, hedging, YYYY-MM-DD dates, counts, Markdown) | #{m[:style].size} |"
       lines << "| Errors (Claude unavailable or the daily cap) | #{m[:errors].size} |"
       lines << "| Coach tokens (input / output) | #{m[:input_tokens]} / #{m[:output_tokens]} |"
       lines << "| Coach cost | #{total_cost ? format('$%.4f (about $%.4f a question)', total_cost, total_cost / [m[:answered], 1].max) : 'price unknown'} |"
