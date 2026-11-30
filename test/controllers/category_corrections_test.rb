@@ -107,7 +107,8 @@ class CategoryCorrectionsTest < ActionDispatch::IntegrationTest
     already = by_coach("SQ *HARBOR BEAN #6", category: @dining)
     elsewhere = by_coach("BLUE KETTLE")
 
-    assert_equal({ "also_updates" => 2, "merchant" => "SQ *HARBOR BEAN #1" }, preview(coach, "dining-out"))
+    assert_equal({ "also_updates" => 2, "merchant" => "SQ *HARBOR BEAN #1", "category" => "dining-out" },
+                 preview(coach, "dining-out").slice("also_updates", "merchant", "category"))
     assert_equal [coach, other_coach, waiting, mine, ruled, already].map { |t| t.reload.category_id },
                  [@groceries.id, @groceries.id, nil, @groceries.id, @groceries.id, @dining.id], "the preview changes nothing"
 
@@ -123,6 +124,18 @@ class CategoryCorrectionsTest < ActionDispatch::IntegrationTest
     undo(body["correction_id"])
     assert_equal [[@groceries.id, "ai", false], [@groceries.id, "ai", false], [nil, "none", true]],
                  [coach, other_coach, waiting].map { |t| t.reload.then { |x| [x.category_id, x.categorization_source, x.needs_review] } }, "Undo puts all three back"
+  end
+
+  test "the sheet's options: current category and Review's alternatives (most used in the same direction, then Other), no count" do
+    coach = by_coach("ZZ OPTIONS MERCHANT")
+    Category.create!(name: "Other", slug: "other", kind: "spending", fixed_variable: "variable", active: true, position: 99)
+    # Money out: Dining Out is the most used (3 rows), Groceries is the row's own category (skipped), Other fills the second slot.
+    3.times { row("DINER", needs_review: false, category: @dining, categorization_source: "rule") }
+    body = preview(coach, nil)
+    assert_equal ["ZZ OPTIONS MERCHANT", { "id" => @groceries.id, "slug" => "groceries", "name" => "Groceries" }],
+                 body.values_at("merchant", "current")
+    assert_equal %w[dining-out other], body["alternatives"].map { |c| c["slug"] }, "most used (Dining Out), then Other; never the current one"
+    assert_not body.key?("also_updates")
   end
 
   test "the preview: 0 when nothing else changes; refused for an unknown or transfer category and another user's row" do

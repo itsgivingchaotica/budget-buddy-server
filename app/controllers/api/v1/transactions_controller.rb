@@ -86,17 +86,23 @@ class Api::V1::TransactionsController < ApplicationController
     render json: transaction_json(@transaction.reload).merge(also_updated:, correction_id: correction.id)
   end
 
-  # GET /transactions/1/correction_preview?category=dining-out (client #22):
-  # how many of the merchant's other rows a pick of that category would also
-  # change, for "Also updates N other rows from <merchant>" before saving.
+  # GET /transactions/1/correction_preview[?category=dining-out] (client #22,
+  # the "Change category" sheet): the merchant, the current category and 1-2
+  # alternatives (Review's rule: the user's most used categories in the same
+  # direction, then Other). With a category: also how many of the merchant's
+  # other rows a pick would change ("Also updates N other rows from <merchant>").
   # Same checks as update; nothing changes.
   def correction_preview
+    body = { merchant: @transaction.description, current: @transaction.category&.then { |c| Categorization::Review.category_json(c) },
+             alternatives: Categorization::Review.alternatives_for(current_user, @transaction).map { |c| Categorization::Review.category_json(c) } }
+    return render json: body if params[:category].blank?
+
     category = Category.active_list.find_by(slug: params[:category].to_s)
     return render_invalid_reference("category") if category.nil?
     return render json: { error: "transfer_category_reserved" }, status: :unprocessable_entity if category.transfer?
 
-    render json: { also_updates: Categorization::Correction.preview(user: current_user, transaction: @transaction, category:),
-                   merchant: @transaction.description }
+    render json: body.merge(category: category.slug,
+                            also_updates: Categorization::Correction.preview(user: current_user, transaction: @transaction, category:))
   end
 
   # GET /transactions/review_groups - the Review screen (handoff #05 §B.3):
