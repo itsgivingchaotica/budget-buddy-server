@@ -105,6 +105,7 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | C8 | Plan tab screens | The Plan tab: category budgets (also the monthly dashboard), bills and goals (spec: `SCREENS_PLAN.md`). |
 | C9 | Welcome and account screens | The signed-out Welcome screen, the account sheet with Log out, and the new app icon (spec: `SCREENS_WELCOME.md`). |
 | CT | Client tests | Tests for the app's key logic and screens. |
+| QA1 | Simulator tests and walkthrough reports | The Builder drives the app on the iOS Simulator with Maestro and writes a walkthrough report (video, step cards, what happens underneath) for the owner to review (D-037, handoff #07). |
 | Q1 | Bug-fix and end-to-end check | Run every test and a full manual run on a fresh database. |
 | DEMO | Portfolio packaging | README, architecture diagram, demo script. |
 

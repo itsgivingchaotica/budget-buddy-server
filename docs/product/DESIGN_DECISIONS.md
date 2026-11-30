@@ -320,7 +320,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Real-phone tests:** only at milestone close (Q1 end-to-end run) and when a report flags a simulator limit.
 - **Videos:** local only and gitignored; 2–4 key screenshots per client PR are committed for the PR's Before/After table.
 - **Simulators:** one iPhone size for every run, plus a small-screen run (iPhone SE) at milestone close.
-- **Login:** a dedicated Kinde test user with demo data only (`ssiobhan.ebert+bbtest@gmail.com`). Kinde sign-in is email code only, so the owner signs in once on the simulator and flows start from that session; if it expires, the Builder stops and asks. The Builder never reads the owner's email. No auth bypass in the app.
+- **Login:** a dedicated Kinde test user with demo data only. Kinde sign-in is email code only, so the owner signs in once on the simulator and flows start from that session; if it expires, the Builder stops and asks. The Builder never reads the owner's email. No auth bypass in the app.
 
 ---
 
