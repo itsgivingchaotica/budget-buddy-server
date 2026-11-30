@@ -203,4 +203,11 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     ask(client)
     assert_includes client.calls.first[:system], "Plain text only, no Markdown: no ** or __ for bold, no # headings, no bullets."
   end
+
+  test "D-038: the prompt tells the coach to present the user's own amounts as theirs, not as account data" do
+    client = FakeClient.new(text("Hi."))
+    ask(client)
+    assert_includes client.calls.first[:system],
+                    'Amounts the user wrote in their question are their figures, not data from their accounts: present them as theirs ("the $300 you mentioned"), never as something their spending, budgets or goals show.'
+  end
 end

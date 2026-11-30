@@ -14,43 +14,43 @@ Running log of product and architecture decisions. Explicit decisions by the pro
 
 **Status:** Approved (2026-11-22)
 
-| Document | Role | Maintained by |
-|---|---|---|
-| `bb-server/docs/ARCHITECTURE.md` | **As-built** record; Claude Code added an "As-built changes since the audit" section (S1a–DM-1) | Claude Code |
-| `claude/TARGET_MVP_ARCHITECTURE.md` | **Intended** architecture, with built/designed status labels | Claude Project; Claude Code flags differences |
-| `claude/GLOSSARY.md` | One sentence per task ID and ID family | Claude Project |
-| `bb-server/docs/IMPLEMENTATION_PLAN.md` | Rev. 4.1 (approved) | Claude Code |
-| `bb-server/docs/PROGRESS.md` | Progress log, PO questions, auth status | Claude Code |
-| `claude/PRODUCT_BRIEF.md` | Approved Phase 2 summary | Claude Project + owner |
-| `claude/MVP_SCOPE.md` | Approved scope with milestones (D-018) | Claude Project + owner |
-| `claude/SPEC_LEFT_TO_SPEND.md` | Approved Home outlook spec | Claude Project + owner |
-| `claude/SCREENS_ACTIVITY.md`, `claude/SCREENS_WELCOME.md`, `claude/SCREENS_PLAN.md`, `claude/SPEC_COACH_QA.md`, `claude/SPEC_ONBOARDING_PLAN.md` | Screen and feature specs (all approved) | Claude Project + owner |
-| `claude/HANDOFF_CLAUDE_CODE_01.md` … `_06.md` | Handoffs (#01, #04 completed; #05 in progress; #06 approved, Milestone 2); #02 and #03 superseded by #04 | Claude Project |
-| Design canvas (https://claude.ai/artifact/DkfvXfySAgRetsnG4b9MFf) | Brand page (D-020), "Welcome & account", "Home & onboarding", "Activity", "Coach" and "Plan" screens | Claude Project + owner |
-| This log | Decisions and open questions | Claude Project + owner |
+| Document                                                                                                                                         | Role                                                                                                     | Maintained by                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `bb-server/docs/ARCHITECTURE.md`                                                                                                                 | **As-built** record; Claude Code added an "As-built changes since the audit" section (S1a–DM-1)          | Claude Code                                   |
+| `claude/TARGET_MVP_ARCHITECTURE.md`                                                                                                              | **Intended** architecture, with built/designed status labels                                             | Claude Project; Claude Code flags differences |
+| `claude/GLOSSARY.md`                                                                                                                             | One sentence per task ID and ID family                                                                   | Claude Project                                |
+| `bb-server/docs/IMPLEMENTATION_PLAN.md`                                                                                                          | Rev. 4.1 (approved)                                                                                      | Claude Code                                   |
+| `bb-server/docs/PROGRESS.md`                                                                                                                     | Progress log, PO questions, auth status                                                                  | Claude Code                                   |
+| `claude/PRODUCT_BRIEF.md`                                                                                                                        | Approved Phase 2 summary                                                                                 | Claude Project + owner                        |
+| `claude/MVP_SCOPE.md`                                                                                                                            | Approved scope with milestones (D-018)                                                                   | Claude Project + owner                        |
+| `claude/SPEC_LEFT_TO_SPEND.md`                                                                                                                   | Approved Home outlook spec                                                                               | Claude Project + owner                        |
+| `claude/SCREENS_ACTIVITY.md`, `claude/SCREENS_WELCOME.md`, `claude/SCREENS_PLAN.md`, `claude/SPEC_COACH_QA.md`, `claude/SPEC_ONBOARDING_PLAN.md` | Screen and feature specs (all approved)                                                                  | Claude Project + owner                        |
+| `claude/HANDOFF_CLAUDE_CODE_01.md` … `_06.md`                                                                                                    | Handoffs (#01, #04 completed; #05 in progress; #06 approved, Milestone 2); #02 and #03 superseded by #04 | Claude Project                                |
+| Design canvas (https://claude.ai/artifact/DkfvXfySAgRetsnG4b9MFf)                                                                                | Brand page (D-020), "Welcome & account", "Home & onboarding", "Activity", "Coach" and "Plan" screens     | Claude Project + owner                        |
+| This log                                                                                                                                         | Decisions and open questions                                                                             | Claude Project + owner                        |
 
 ---
 
 ## Product decisions (Approved 2026-11-22 unless noted)
 
-| # | Decision | Summary |
-|---|---|---|
-| D-001 | Primary user | Lapsed spreadsheet budgeter (partly the owner). Core job: "can I cover what's coming, on time?" |
-| D-002 | Plan creation | Import history → interview → coach drafts plan → user approves; small changes first. Plan = category budgets + obligations + goals. AI proposes, Rails calculates, user decides. MVP interview: structured + light conversation; fully conversational in v1. |
-| D-003 | Primary views | Home = Today / This week; monthly dashboard one tap away. Home metric **"Left to spend this week"** (D-018, D-021). |
-| D-004 | AI capabilities | Categorization, Q&A, insights, plan suggestions, onboarding interview, coaching tone. Split per MVP_SCOPE. |
-| D-005 | First-session aha | Plan the day/week, goal milestones, see where money goes. Forecasting in v1. |
-| D-006 | The app is the budget | No named budgets; each category has a budget; goals separate. |
-| D-007 | Accounts and transfers | Multiple accounts with purposes; transfers matched and excluded; savings linked to goals (manual in MVP); cash optional (v1). |
-| D-008 | Privacy | No per-user agent; stateless calls; user-scoped data; minimization; no financial text in logs; synthetic data only in development. |
-| D-009 | Timeline | **Revised by D-018:** two MVP milestones (Days 1–3, Days 4–7), then v1 through day ~14. |
-| D-010 | Financial profile | Stored per user from history + answers; visible/editable UI in v1. |
-| D-011 | Debt | Balance + APR + payment; deterministic interest, payoff date, total interest, +$X savings; assumptions shown. |
-| D-012 | Categories | Flat list + Income + Transfers; optional labels. |
-| D-013 | Goals | All three types in MVP (upcoming payment, purchase, debt payoff). |
-| D-014 | Success criteria | <5 min sign-up to approved plan; coach figures match views; zero cross-user access; zero duplicates on re-import. |
-| D-015 | MVP scope | `claude/MVP_SCOPE.md` approved. |
-| C-1 | Constraint | CSV import only; data-through date on every forecast. |
+| #     | Decision               | Summary                                                                                                                                                                                                                                                      |
+| ----- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D-001 | Primary user           | Lapsed spreadsheet budgeter (partly the owner). Core job: "can I cover what's coming, on time?"                                                                                                                                                              |
+| D-002 | Plan creation          | Import history → interview → coach drafts plan → user approves; small changes first. Plan = category budgets + obligations + goals. AI proposes, Rails calculates, user decides. MVP interview: structured + light conversation; fully conversational in v1. |
+| D-003 | Primary views          | Home = Today / This week; monthly dashboard one tap away. Home metric **"Left to spend this week"** (D-018, D-021).                                                                                                                                          |
+| D-004 | AI capabilities        | Categorization, Q&A, insights, plan suggestions, onboarding interview, coaching tone. Split per MVP_SCOPE.                                                                                                                                                   |
+| D-005 | First-session aha      | Plan the day/week, goal milestones, see where money goes. Forecasting in v1.                                                                                                                                                                                 |
+| D-006 | The app is the budget  | No named budgets; each category has a budget; goals separate.                                                                                                                                                                                                |
+| D-007 | Accounts and transfers | Multiple accounts with purposes; transfers matched and excluded; savings linked to goals (manual in MVP); cash optional (v1).                                                                                                                                |
+| D-008 | Privacy                | No per-user agent; stateless calls; user-scoped data; minimization; no financial text in logs; synthetic data only in development.                                                                                                                           |
+| D-009 | Timeline               | **Revised by D-018:** two MVP milestones (Days 1–3, Days 4–7), then v1 through day ~14.                                                                                                                                                                      |
+| D-010 | Financial profile      | Stored per user from history + answers; visible/editable UI in v1.                                                                                                                                                                                           |
+| D-011 | Debt                   | Balance + APR + payment; deterministic interest, payoff date, total interest, +$X savings; assumptions shown.                                                                                                                                                |
+| D-012 | Categories             | Flat list + Income + Transfers; optional labels.                                                                                                                                                                                                             |
+| D-013 | Goals                  | All three types in MVP (upcoming payment, purchase, debt payoff).                                                                                                                                                                                            |
+| D-014 | Success criteria       | <5 min sign-up to approved plan; coach figures match views; zero cross-user access; zero duplicates on re-import.                                                                                                                                            |
+| D-015 | MVP scope              | `claude/MVP_SCOPE.md` approved.                                                                                                                                                                                                                              |
+| C-1   | Constraint             | CSV import only; data-through date on every forecast.                                                                                                                                                                                                        |
 
 ---
 
@@ -58,16 +58,16 @@ Running log of product and architecture decisions. Explicit decisions by the pro
 
 **Status:** Approved (2026-11-22)
 
-| Skill | Product use | Tier |
-|---|---|---|
-| LLM API integration, structured outputs, function calling, prompt engineering | Categorization, plan drafting, onboarding follow-ups, coach Q&A | MVP |
-| LLM evaluation (lite) | Golden synthetic transactions → categorization accuracy; Q&A cases → right tool + figures match analytics | MVP (categorization eval in M1, Q&A eval in M2) |
-| GitHub Actions (minimal CI) | Rails tests + client type-check on every push | MVP (M1) |
-| AI-assisted testing | Claude Code drafts tests and edge-case CSVs; developer reviews; documented in README | MVP practice; write-up v1 |
-| Docker / Compose | Local dev + CI parity; production image | v1 week 1 |
-| AWS pipeline + IAM | GitHub Actions → ECR → deploy; least privilege; OIDC (no stored keys) | v1 week 1 |
-| AWS S3 | Expo web build on S3 + CloudFront (clickable demo); encrypted DB backups | v1 week 1 |
-| LLM evaluation (full) | Scheduled evals with cost cap; LLM-as-judge for tone; regression history | v1 week 2 |
+| Skill                                                                         | Product use                                                                                               | Tier                                            |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| LLM API integration, structured outputs, function calling, prompt engineering | Categorization, plan drafting, onboarding follow-ups, coach Q&A                                           | MVP                                             |
+| LLM evaluation (lite)                                                         | Golden synthetic transactions → categorization accuracy; Q&A cases → right tool + figures match analytics | MVP (categorization eval in M1, Q&A eval in M2) |
+| GitHub Actions (minimal CI)                                                   | Rails tests + client type-check on every push                                                             | MVP (M1)                                        |
+| AI-assisted testing                                                           | Claude Code drafts tests and edge-case CSVs; developer reviews; documented in README                      | MVP practice; write-up v1                       |
+| Docker / Compose                                                              | Local dev + CI parity; production image                                                                   | v1 week 1                                       |
+| AWS pipeline + IAM                                                            | GitHub Actions → ECR → deploy; least privilege; OIDC (no stored keys)                                     | v1 week 1                                       |
+| AWS S3                                                                        | Expo web build on S3 + CloudFront (clickable demo); encrypted DB backups                                  | v1 week 1                                       |
+| LLM evaluation (full)                                                         | Scheduled evals with cost cap; LLM-as-judge for tone; regression history                                  | v1 week 2                                       |
 
 **AWS budget: under $15/month** (owner, 2026-11-22). Uploaded CSVs are parsed and discarded, not stored.
 
@@ -187,19 +187,20 @@ Following advice from an experienced AI engineer: build scripts and deterministi
 
 **The split in Budget Buddy:**
 
-| Deterministic code decides | AI assists |
-|---|---|
-| CSV parsing, duplicate detection, import limits | — |
-| Transfer matching (suggestions; user confirms) | Second safety net: low confidence on transfer-like rows sends them to review |
-| Keyword rules and merchant memory | Categorizing rows the rules don't know, from a fixed list, with a confidence score |
-| Budget options, income check, Left to spend, bills, goal and debt maths | Choosing among Rails-computed options and explaining them (no digits in its text) |
-| Onboarding facts (pay pattern, side income, likely bills) | Picking and wording ≤ 2 follow-up questions from a fixed menu |
-| Analytics answering coach questions; the figure check | Understanding the question, picking read-only tools, wording the answer |
-| Access control, rate limits, AI cost cap | — |
+| Deterministic code decides                                              | AI assists                                                                         |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| CSV parsing, duplicate detection, import limits                         | —                                                                                  |
+| Transfer matching (suggestions; user confirms)                          | Second safety net: low confidence on transfer-like rows sends them to review       |
+| Keyword rules and merchant memory                                       | Categorizing rows the rules don't know, from a fixed list, with a confidence score |
+| Budget options, income check, Left to spend, bills, goal and debt maths | Choosing among Rails-computed options and explaining them (no digits in its text)  |
+| Onboarding facts (pay pattern, side income, likely bills)               | Picking and wording ≤ 2 follow-up questions from a fixed menu                      |
+| Analytics answering coach questions; the figure check                   | Understanding the question, picking read-only tools, wording the answer            |
+| Access control, rate limits, AI cost cap                                | —                                                                                  |
 
 **AI feature contract** (every AI feature must state all of these in its spec): inputs (and what is deliberately excluded); what the AI decides; what code decides; validation of the output; fallback when it fails; how it's evaluated (labels independent of the system); what's logged (no financial text).
 
 **Changes (Approved 2026-11-26):**
+
 1. **Show where a category came from.** Rows categorized by Claude without review get a small "by coach" marker in Activity, and a filter to review them (with C8 or as a small follow-up to C2b, Claude Code's choice). The user can always see and override AI decisions, not just uncertain ones.
 2. **Understanding check per PR.** Each PR report from Claude Code lists the 2–3 files that hold the core logic, a plain-language walkthrough, and 3 questions the owner should be able to answer. The owner reads those files before approving. Started with the G2 (goal and debt maths) PR.
 3. **Figures audit script for Q1.** A rake task that computes the same figures through Home, Plan and the coach's tools for the demo user and fails if any differ. Built in step 9 (Q1 end-to-end check).
@@ -324,13 +325,26 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-038 — Coach reply formatting in code, and amounts from the user's question
+
+**Status:** Approved (owner, 2026-11-29/30). Built in server #56 (PR #58). Details in `bb-server/docs/PROGRESS.md`; spec amended (`SPEC_COACH_QA.md` §4, §5).
+
+- **One formatting step in code, `format_reply`,** runs **before** the figure check and again on a corrected answer, so the text checked is exactly the text shown. It never changes a value.
+  1. Removes **paired** `**…**` and `__…__` emphasis, keeping the words. A lone `*` or `_` is never touched (e.g. "SQ \*HARBOR BEAN", "file_name").
+  2. Adds thousands commas to amounts ("$2949.03" → "$2,949.03").
+- **Stays a prompt rule, measured by EV2:** no hedging before an amount ("about $64.45"), because "about" isn't always a hedge ("you asked about $1,200 rent") and rewriting it in code could break a sentence. The prompt also says "plain text only, no Markdown", and EV2 flags any Markdown left in a reply.
+- **Amounts from the user's latest question are allowed by the figure check (option A).** E.g. "Can I afford $300?" may be echoed. Only the latest question's amounts count, and the coach presents them as the user's figure, not as data from their accounts.
+- **Evidence:** EV2 three-run report in `docs/evals/coach-2026-11-30.md`; rerun after D-038 (`coach-2026-11-30-d038.md`): 20/20 fully passed, 0 fallbacks, 0 style issues.
+
+---
+
 ## Open questions register
 
-| # | Question | Phase | Status |
-|---|---|---|---|
-| Q-08 | Insights: deterministic rules + AI wording, or LLM-selected? | 8 | Open (v1) |
-| Q-17 | Re-import cadence and nudges | 4 | Open (v1) |
-| Q-34 | Screen-by-screen journey and layouts for each tab | 4/6 | Resolved for the MVP: all four tabs, Welcome and onboarding designed; specs approved |
-| Q-36 | UP1 Expo upgrade: do it in M1 before the new screens, or defer to v1? | 7 | **Resolved 2026-11-25:** SDK 54 in M1 (`7cc9083`); SDK 54 → 58 + Xcode 26.4 and Kinde 2.x in v1 |
+| #    | Question                                                              | Phase | Status                                                                                          |
+| ---- | --------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------- |
+| Q-08 | Insights: deterministic rules + AI wording, or LLM-selected?          | 8     | Open (v1)                                                                                       |
+| Q-17 | Re-import cadence and nudges                                          | 4     | Open (v1)                                                                                       |
+| Q-34 | Screen-by-screen journey and layouts for each tab                     | 4/6   | Resolved for the MVP: all four tabs, Welcome and onboarding designed; specs approved            |
+| Q-36 | UP1 Expo upgrade: do it in M1 before the new screens, or defer to v1? | 7     | **Resolved 2026-11-25:** SDK 54 in M1 (`7cc9083`); SDK 54 → 58 + Xcode 26.4 and Kinde 2.x in v1 |
 
 Resolved: Q-01–Q-07, Q-09–Q-16, Q-18–Q-33, Q-35 (auth status reported), Q-36.
