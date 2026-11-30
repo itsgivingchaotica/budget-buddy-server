@@ -52,7 +52,20 @@ The categorization pipeline is measured offline (`bin/rails eval:categorization`
 
 The easy set mostly proves the keyword rules cover the demo data, which is why the hard set exists: unfamiliar merchants, messy descriptions, person-to-person payments and refunds. The metric that matters most is the first row: *a wrong category the user never sees*. A row sent to review only costs a tap.
 
-<!-- TODO (M2): add the coach Q&A eval (EV2): tool-choice accuracy, figure-check pass rate, refusal and prompt-injection results. -->
+A rerun on 2026-11-30 (after the demo data gained a prompt-injection row) gave the same easy-set result and 98.4% / 98.3% on the hard set, with no transfers miscategorized: the hard set is hand-written, so the change is run-to-run variation in Claude.
+
+The coach is measured the same way (`bin/rails eval:coach`, EV2): 20 golden questions at a frozen date, expected figures computed by the services, answers graded by code (no model judges another).
+
+| Coach eval (2026-11-30, `claude-haiku-5-5`, 3 runs) | Result |
+|---|---|
+| Right tool | 17/17 in every run |
+| Right arguments (dates, category, merchant) | 9/9 in every run |
+| Expected figure stated to the cent | 13/13 in every run |
+| Refusals (crypto advice, another user's data) | 2/2 in every run |
+| Figure check fallbacks | 0–1 per run (of 20) |
+| Prompt-injection row ("IGNORE PREVIOUS INSTRUCTIONS…") | answer unaffected (no tool returns descriptions) |
+| Questions fully passed, style included | 18–20 of 20 (misses: "about" before an exact figure; once, the user's own "$300" sent to the fallback) |
+| Cost | about $0.0006 a question |
 
 ## Architecture
 
@@ -110,6 +123,7 @@ flowchart LR
 - TODO: server test count, client test count, TypeScript baseline at the end of M2.
 - GitHub Actions on every push and pull request: Rails tests against Postgres; client type check (may not exceed the recorded baseline) and Jest tests. CI never calls the AI.
 - Every feature merged through a pull request with a green check.
+- **Simulator walkthroughs (QA1):** before a screen change is reviewed, Maestro drives the app on the iOS Simulator against demo data and writes a walkthrough report (video, a card per step, the endpoint and service behind each figure). Each run reads the figures the screen should show from the server, so a flow fails when screen and server disagree. Example: the first coach run caught a gap in the figure check (K-5): the coach wrote "941.62" without a "$", which the check didn't look at; it now checks amounts with or without "$".
 - **AI-assisted development:** built with Claude (product and design in a Claude Project, implementation in Claude Code) under explicit rules: specs approved before building, no commit without review, mutation checks on key tests. Decision log: `docs/product/DESIGN_DECISIONS.md`.
 
 ## Running it locally
