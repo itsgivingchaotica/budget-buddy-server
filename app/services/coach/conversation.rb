@@ -121,18 +121,23 @@ module Coach
     def text_of(turn) = turn.blocks.select { |b| b[:type] == "text" }.map { |b| b[:text] }.join("\n").strip
 
     # §5: passed, corrected (after one correction), or the fixed fallback.
+    # D-038: bold markers are removed and commas added before the check, so the text checked is exactly
+    # the text shown (also for a corrected answer). Owner option A: amounts from
+    # the user's latest question may be repeated back.
     def check(text, calls)
       results = calls.map { |c| c[:result] }
       sources = sources(calls)
+      question = @history.last[:content]
+      text = FigureCheck.format_reply(text)
       return Reply.new(reply: fallback(calls), sources:, figure_check: "fallback", actions: actions(calls)) if text.blank?
-      return Reply.new(reply: text, sources:, figure_check: "passed", actions: actions(calls)) if FigureCheck.unmatched(text, results).empty?
+      return Reply.new(reply: text, sources:, figure_check: "passed", actions: actions(calls)) if FigureCheck.unmatched(text, results, question:).empty?
 
-      bad = FigureCheck.unmatched(text, results)
+      bad = FigureCheck.unmatched(text, results, question:)
       messages = @history.dup + [{ role: "assistant", content: text.presence || "(no answer)" },
                                  { role: "user", content: "These figures don't appear in the tool results: #{bad.join(', ')}. " \
                                                           "Restate your answer using only figures from the tool results, exactly as they appear." }]
-      corrected = text_of(converse(messages))
-      return Reply.new(reply: corrected, sources:, figure_check: "corrected", actions: actions(calls)) if corrected.present? && FigureCheck.unmatched(corrected, results).empty?
+      corrected = FigureCheck.format_reply(text_of(converse(messages)))
+      return Reply.new(reply: corrected, sources:, figure_check: "corrected", actions: actions(calls)) if corrected.present? && FigureCheck.unmatched(corrected, results, question:).empty?
 
       Reply.new(reply: fallback(calls), sources:, figure_check: "fallback", actions: actions(calls))
     end
@@ -186,7 +191,7 @@ module Coach
       accounts = @user.accounts.active.order(:id).map { |a| "#{a.name} (#{a.purpose.to_s.tr('_', ' ')})" }.join(", ")
       zone = @user.financial_profile&.time_zone.presence || "UTC"
       <<~PROMPT
-        You are Budget Buddy's coach: warm, brief, and encouraging small changes. Answer in 1 to 4 short sentences, in plain words, with no tables or lists.
+        You are Budget Buddy's coach: warm, brief, and encouraging small changes. Answer in 1 to 4 short sentences, in plain words, with no tables or lists. Plain text only, no Markdown: no ** or __ for bold, no # headings, no bullets.
 
         Numbers: only state amounts, percentages and dates that appear in tool results from this conversation. Give amounts exactly as they appear, always with a $ sign, exact cents and thousands commas, like "$2,949.03". Never hedge an exact figure: no "about", "around", "roughly" or "approximately" before an amount from a tool. Never calculate, estimate, add, subtract or round. If no tool gives the number, say you can't work that out yet.
         Dates: tool results give dates as YYYY-MM-DD; write them as month and day, like "Nov 15" for 2026-11-15, and add the year only when it isn't #{@today.year} ("Dec 3, 2025"). Never write a date as YYYY-MM-DD.

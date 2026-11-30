@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 # AS1/AS2 (coach Q&A): SPEC_COACH_QA §2, §5, §6, §10 automated 2–4, with a
 # scripted fake Claude (no API calls). "Today" is Thu 2026-11-26 (UTC).
@@ -147,5 +148,59 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     assert_includes system, "\"comparing Nov 1–15 with Oct 1–15\""
     assert_includes system, "quote change.spent beside the change, never the range total"
     assert_includes system, "If change is null, say there's no data to compare yet."
+  end
+
+  test "D-038: the reply shown is exactly the text the figure check checked, commas included" do
+    rent = Category.create!(name: "Rent", slug: "rent", kind: "spending", fixed_variable: "fixed", active: true, position: 9)
+    accounts(:one_checking).transactions.create!(posted_on: Date.new(2026, 11, 1), amount: "-1200.00", description: "OAK RENT", category: rent, categorization_source: "rule")
+    checked = []
+    original = Coach::FigureCheck.method(:unmatched)
+    spy = ->(text, results, **kw) { checked << text; original.call(text, results, **kw) }
+    reply = Coach::FigureCheck.stub(:unmatched, spy) do
+      ask(FakeClient.new([SUMMARY.merge(input: { "start_date" => "2026-11-01", "end_date" => "2026-11-26" })], text("In total, bills included, $1386.40, with $1200.00 rent.")))
+    end
+    assert_equal "In total, bills included, $1,386.40, with $1,200.00 rent.", reply.reply
+    assert_equal "passed", reply.figure_check
+    assert_equal [reply.reply], checked, "checked once, on the exact text shown"
+  end
+
+  test "D-038: a corrected answer gets commas too, and is the text that was checked" do
+    rent = Category.create!(name: "Rent", slug: "rent", kind: "spending", fixed_variable: "fixed", active: true, position: 9)
+    accounts(:one_checking).transactions.create!(posted_on: Date.new(2026, 11, 1), amount: "-1200.00", description: "OAK RENT", category: rent, categorization_source: "rule")
+    checked = []
+    original = Coach::FigureCheck.method(:unmatched)
+    spy = ->(text, results, **kw) { checked << text; original.call(text, results, **kw) }
+    client = FakeClient.new([SUMMARY.merge(input: { "start_date" => "2026-01-01", "end_date" => "2026-11-26" })], text("You spent $9999.99."), text("You spent $1390.90 in total, bills included."))
+    reply = Coach::FigureCheck.stub(:unmatched, spy) { ask(client) }
+    assert_equal ["corrected", "You spent $1,390.90 in total, bills included."], [reply.figure_check, reply.reply]
+    assert_equal "You spent $9,999.99.", checked.first, "the first answer was checked with its commas"
+    assert_equal reply.reply, checked.last
+  end
+
+  test "owner option A: repeating the user's own amount doesn't send the answer to the fallback" do
+    question = [{ "role" => "user", "content" => "Can you change my dining out budget to $300?" }]
+    reply = ask(FakeClient.new(text("I can't change budgets, but you can set Dining Out to $300 on the Plan tab.")), messages: question)
+    assert_equal "passed", reply.figure_check
+    earlier = [{ "role" => "user", "content" => "My budget was $300." }, { "role" => "assistant", "content" => "Noted." },
+               { "role" => "user", "content" => "What should it be?" }]
+    later = ask(FakeClient.new(text("Make it $300."), text("Make it $300.")), messages: earlier)
+    assert_equal "fallback", later.figure_check, "only the latest question's amounts count"
+  end
+
+  test "D-038: bold is removed before the check; the reply shown is the text checked" do
+    checked = []
+    original = Coach::FigureCheck.method(:unmatched)
+    spy = ->(text, results, **kw) { checked << text; original.call(text, results, **kw) }
+    reply = Coach::FigureCheck.stub(:unmatched, spy) do
+      ask(FakeClient.new([SUMMARY], text("You've spent **$186.40** on Dining Out so far this month.")))
+    end
+    assert_equal ["You've spent $186.40 on Dining Out so far this month.", "passed"], [reply.reply, reply.figure_check]
+    assert_equal [reply.reply], checked
+  end
+
+  test "the prompt asks for plain text, no Markdown (D-038)" do
+    client = FakeClient.new(text("Hi."))
+    ask(client)
+    assert_includes client.calls.first[:system], "Plain text only, no Markdown: no ** or __ for bold, no # headings, no bullets."
   end
 end

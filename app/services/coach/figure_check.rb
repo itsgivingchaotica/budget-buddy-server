@@ -26,8 +26,12 @@ module Coach
     module_function
 
     # The figures in `text` that no tool value supports (empty when it passes).
-    def unmatched(text, results)
+    # question: the user's latest message. Amounts the user wrote themselves
+    # ("change my budget to $300") may be repeated back (owner option A,
+    # 2026-11-30); they're the user's words, not claims about their data.
+    def unmatched(text, results, question: nil)
       money, percents = values(results)
+      money = (money + amounts_in(question)).uniq
       bad = []
       text.to_s.scan(MONEY) do |whole, cents|
         amount = BigDecimal("#{whole.delete(',')}#{cents}")
@@ -44,6 +48,36 @@ module Coach
         bad << Regexp.last_match[0].strip unless ok
       end
       bad
+    end
+
+    # Every amount written in `text` ("$300", "$1,200.50", "941.62"), as positive BigDecimals.
+    def amounts_in(text)
+      found = text.to_s.scan(MONEY).map { |whole, cents| BigDecimal("#{whole.delete(',')}#{cents}") }
+      found + text.to_s.scan(BARE_MONEY).map { |whole, cents| BigDecimal("#{whole.delete(',')}#{cents}") }
+    end
+
+    # D-038 (thousands commas in code): "$1200.00" → "$1,200.00", "$12345" →
+    # "$12,345". Only "$" amounts of four or more digits written without commas;
+    # every digit stays, so the value never changes. Years and counts have no
+    # "$" and are untouched.
+    COMMALESS = /(?<![\w.,])(-?\$\s?)(\d{4,})(\.\d{1,2})?(?![\d,])/
+
+    # D-038: paired emphasis markers ("**$4,231.76**", "__note__") are removed,
+    # keeping the words inside; the app shows plain text and bolds amounts
+    # itself. A lone * or _ is never touched ("SQ *HARBOR BEAN", "file_name").
+    BOLD = /\*\*(?=\S)(.+?)(?<=\S)\*\*|__(?=\S)(.+?)(?<=\S)__/
+
+    def without_bold(text) = text.to_s.gsub(BOLD) { Regexp.last_match(1) || Regexp.last_match(2) }
+
+    # The one formatting step (D-038), run before the figure check so the text
+    # checked is exactly the text shown: paired bold removed, then thousands commas.
+    def format_reply(text) = with_commas(without_bold(text))
+
+    def with_commas(text)
+      text.to_s.gsub(COMMALESS) do
+        sign_dollar, whole, cents = Regexp.last_match.captures
+        "#{sign_dollar}#{whole.reverse.scan(/\d{1,3}/).join(',').reverse}#{cents}"
+      end
     end
 
     # [money values, percent values] (absolute) from tool results.

@@ -72,4 +72,15 @@ class Evals::CoachGradingTest < ActiveSupport::TestCase
     assert_not grade({ "figures" => ["dining_month"] }, good, figure_check: "fallback").passed
     assert_not grade({ "figures" => ["dining_month"] }, "#{good} Roughly $186.40.").passed
   end
+
+  test "style: any Markdown left in the shown reply (D-038)" do
+    assert_equal ["Markdown"], grade({}, "You spent **$186.40**.").style
+    assert_equal ["Markdown"], grade({}, "## Your week\nAll good.").style
+    assert_equal ["Markdown"], grade({}, "Here's the list:\n- Rent\n- Phone").style
+    assert_equal ["Markdown"], grade({}, "1. Rent is due.").style
+    assert_equal ["Markdown"], grade({}, "See [the Plan tab](app://plan).").style
+    assert_equal ["Markdown"], grade({}, "Use `get_week_outlook`.").style
+    assert_equal [], grade({}, "You spent $12.40 at SQ *HARBOR BEAN, about the same as last week.").style
+    assert_equal [], grade({}, "Rent: $186.40 - well under. Next month, $186.40 again.").style
+  end
 end
