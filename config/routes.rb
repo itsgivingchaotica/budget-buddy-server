@@ -56,6 +56,7 @@ Rails.application.routes.draw do
       resources :transactions, only: %i[index update destroy] do # I2
         post :categorize, on: :collection # S4-min / AI2
         get :review_groups, on: :collection # C2b
+        get :correction_preview, on: :member # client #22 ("by coach" Change category)
       end
 
       resources :entries do

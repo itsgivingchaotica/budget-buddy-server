@@ -50,6 +50,10 @@ class OwnershipMatrixTest < ActionDispatch::IntegrationTest
     # --- imports and transactions (I2) -------------------------------------------
     "imports#create into other's account" =>
                                     [:post,   -> { api_v1_account_imports_url(accounts(:two_checking)) }, nil, :not_found],
+    "transactions#correction_preview for other's row" =>
+                                    [:get,    -> { correction_preview_api_v1_transaction_url(transactions(:two_coffee), category: "groceries") }, nil, :not_found],
+    "transactions#index by coach for other's account" =>
+                                    [:get,    -> { api_v1_transactions_url(account_id: accounts(:two_checking).id, source: "ai") }, nil, :not_found],
     "transactions#index for other's account" =>
                                     [:get,    -> { api_v1_transactions_url(account_id: accounts(:two_checking).id) }, nil, :not_found],
     "transactions#index for other's import" =>

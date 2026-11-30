@@ -73,6 +73,14 @@ module Categorization
       picks
     end
 
+    # Alternatives for one row (client #22's Change category sheet): the same
+    # rule as a Review group, with the row's current category as the one to skip.
+    def alternatives_for(user, transaction)
+      categories = Category.active_list.where.not(kind: "transfer").index_by(&:id)
+      usage = category_usage(user, categories)
+      alternatives(usage[transaction.amount.negative? ? :out : :in], categories[transaction.category_id], categories)
+    end
+
     def category_json(category) = { id: category.id, slug: category.slug, name: category.name }
   end
 end

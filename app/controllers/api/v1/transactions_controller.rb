@@ -10,11 +10,13 @@ class Api::V1::TransactionsController < ApplicationController
   MAX_PER_PAGE = 200
 
   before_action :require_current_user!
-  before_action :set_transaction, only: %i[update destroy]
+  before_action :set_transaction, only: %i[update destroy correction_preview]
   before_action :refuse_if_archived, only: %i[update destroy]
 
-  # GET /transactions?account_id=&import_id=&from=&to=&category=&needs_review=&page=&per_page=
+  # GET /transactions?account_id=&import_id=&from=&to=&category=&needs_review=&source=&page=&per_page=
   # category: a slug, or "none" for uncategorized rows.
+  # source=ai (client #22, "by coach"): rows Claude categorized that the user
+  # hasn't reviewed or corrected (a correction sets the source to "user").
   def index
     scope = current_user.transactions.includes(:category, :suggested_category)
     scope = scope.where(account_id: current_user.accounts.find(params[:account_id]).id) if params[:account_id].present?
@@ -24,6 +26,7 @@ class Api::V1::TransactionsController < ApplicationController
     scope = scope.where(posted_on: ..parse_date!(:to)) if params[:to].present?
     scope = filter_by_category(scope) if params[:category].present?
     scope = scope.where(needs_review: ActiveModel::Type::Boolean.new.cast(params[:needs_review])) if params[:needs_review].present?
+    scope = filter_by_source(scope) if params[:source].present?
     return if performed?
 
     page = [params.fetch(:page, 1).to_i, 1].max
@@ -83,6 +86,25 @@ class Api::V1::TransactionsController < ApplicationController
     render json: transaction_json(@transaction.reload).merge(also_updated:, correction_id: correction.id)
   end
 
+  # GET /transactions/1/correction_preview[?category=dining-out] (client #22,
+  # the "Change category" sheet): the merchant, the current category and 1-2
+  # alternatives (Review's rule: the user's most used categories in the same
+  # direction, then Other). With a category: also how many of the merchant's
+  # other rows a pick would change ("Also updates N other rows from <merchant>").
+  # Same checks as update; nothing changes.
+  def correction_preview
+    body = { merchant: @transaction.description, current: @transaction.category&.then { |c| Categorization::Review.category_json(c) },
+             alternatives: Categorization::Review.alternatives_for(current_user, @transaction).map { |c| Categorization::Review.category_json(c) } }
+    return render json: body if params[:category].blank?
+
+    category = Category.active_list.find_by(slug: params[:category].to_s)
+    return render_invalid_reference("category") if category.nil?
+    return render json: { error: "transfer_category_reserved" }, status: :unprocessable_entity if category.transfer?
+
+    render json: body.merge(category: category.slug,
+                            also_updates: Categorization::Correction.preview(user: current_user, transaction: @transaction, category:))
+  end
+
   # GET /transactions/review_groups - the Review screen (handoff #05 §B.3):
   # rows waiting for review, not in a suggested transfer pair, grouped by
   # merchant, with a suggestion and alternatives per group.
@@ -133,6 +155,14 @@ class Api::V1::TransactionsController < ApplicationController
   rescue Date::Error
     render json: { error: "invalid_parameter", field: name.to_s }, status: :unprocessable_entity unless performed?
     nil
+  end
+
+  # Only "ai" for now: what the "by coach" filter needs.
+  def filter_by_source(scope)
+    return scope.where(categorization_source: "ai", needs_review: false) if params[:source] == "ai"
+
+    render json: { error: "invalid_parameter", field: "source" }, status: :unprocessable_entity
+    scope
   end
 
   def filter_by_category(scope)
