@@ -36,25 +36,18 @@ namespace :demo do
   task reset: :environment do
     email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
     counts = Demo::Reset.call(email:)
-    puts "Deleted for #{email}: #{counts}"
+    puts "Deleted for #{email == Demo::Reset::DEMO_EMAIL ? 'the demo user' : 'USER_EMAIL'}: #{counts}"
   rescue Demo::Reset::Refused => e
     abort e.message
   end
 
   desc "Import the demo data for the demo user (or USER_EMAIL) through the real import pipeline"
   task seed: :environment do
-    refuse_outside_dev!
-    user =
-      if ENV["USER_EMAIL"].present?
-        User.find_by_email_ci(ENV["USER_EMAIL"]) || abort("No user with that email. Sign in once in the app first.")
-      else
-        User.find_or_create_by!(email: "demo.user@example.com") do |u|
-          u.first_name = "Demo"
-          u.last_name = "User"
-        end
-      end
+    user = Demo::Account.seed_user!(email: ENV["USER_EMAIL"], env: Rails.env)
     Demo::Seeder.call(user:, generator: demo_generator, log: ->(line) { puts line })
     puts "Demo data loaded for user ##{user.id}."
+  rescue Demo::Account::Refused => e
+    abort e.message
   end
 
   desc "Put the demo user (or USER_EMAIL) into a Home state for screenshots: no_plan, normal or over (development only)"
@@ -75,11 +68,11 @@ namespace :demo do
 
   desc "Add a stand-in plan (budgets, two bills, a goal) for the demo user or USER_EMAIL, to check Home and Plan (development only)"
   task sample_plan: :environment do
-    refuse_outside_dev!
     email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
+    Demo::Account.check!("sample_plan", email:, env: Rails.env)
     user = User.find_by_email_ci(email) || abort("No user with that email. Sign in once in the app (or run demo:seed) first.")
     puts "Added for user ##{user.id}: #{Demo::SamplePlan.call(user:)}"
-  rescue Demo::SamplePlan::Refused => e
+  rescue Demo::SamplePlan::Refused, Demo::Account::Refused => e
     abort e.message
   end
 

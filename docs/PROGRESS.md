@@ -1503,3 +1503,11 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Real-call check (demo data, 2026-11-29):** "How much did I spend on dining out this month?" → "You've spent $142.39 on dining out this month, across 7 transactions. That's $6.39 less than the same stretch last month…", source "Spending on Dining Out · Nov 1–Nov 29 · data through Nov 15", figure check passed; AN1 gives the same $142.39, −$6.39 and 7.
 - Tests: `figure_check_test.rb` (5), `tools_test.rb` (6), `conversation_test.rb` (7), `coach_test.rb` (4), `anthropic_client_test.rb` (+2), ownership-matrix row. Server suite **662 pass**; mutation checks 21/21 caught.
 
+
+### QA1 (simulator tests and walkthrough reports), server side #51 — in progress (2026-11-29)
+
+- Branch `chore/qa1-demo-guard` (closes #51; client side budget-buddy-native#39). D-037 (automated simulator tests and walkthrough reports), handoff #07.
+- **Demo-account guard (`Demo::Account`):** the tasks that delete or replace data (`demo:reset`, `demo:seed`, `demo:home_state`, `demo:onboarding_state`, `demo:sample_plan`) run only in development and only on a demo account: a built-in synthetic account (the demo user, EV1's eval user) or a test login whose address carries the `+bbtest` tag. A real account is refused even when named; `demo:seed` no longer runs in test. The tag is checked, never a full address: the test user's email lives only in `bb-client/.env.local` (`E2E_USER_EMAIL`). `demo:reset` prints "USER_EMAIL", not the address.
+- Docs: QA1 in the glossary; the test user's email removed from D-037 and handoff #07 (history not rewritten).
+- Tests: `test/lib/demo/account_test.rb` (4: which addresses are demo accounts; seed refused outside development and for a real account; seed targets), reset and state-task tests moved to a tagged test login plus a real-account refusal each. Server suite **671 pass**; mutation checks 7/7 caught (one needed an added address: the tag after the `@`).
+- **Tech debt (L1):** replace the `+bbtest` email check with an explicit demo flag on the user (e.g. `users.demo_account`, set only by a development task), so being a demo account doesn't depend on how an address is spelled.
