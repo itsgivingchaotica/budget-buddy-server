@@ -3,8 +3,8 @@ module Demo
   # replace data (demo:reset, demo:seed, demo:home_state, demo:onboarding_state,
   # demo:sample_plan) run only in development and only on a demo account:
   #
-  #   - a built-in synthetic account: the demo user (demo.user@example.com) or
-  #     EV1's eval user (eval.user@example.com), or
+  #   - a built-in synthetic account: the demo user (demo.user@example.com),
+  #     EV1's eval user (eval.user@example.com) or EV2's (eval.coach@example.com), or
   #   - a test login whose address carries the "+bbtest" tag (plus addressing),
   #     like the simulator test user.
   #
@@ -13,7 +13,7 @@ module Demo
   # lives only in bb-client/.env.local (E2E_USER_EMAIL), not in this repo.
   module Account
     TEST_TAG = "+bbtest".freeze
-    BUILT_IN = [Reset::DEMO_EMAIL, "eval.user@example.com"].freeze # Evals::Categorization::EMAIL
+    BUILT_IN = [Reset::DEMO_EMAIL, "eval.user@example.com", "eval.coach@example.com"].freeze # + Evals::Categorization::EMAIL, Evals::Coach::EMAIL
 
     class Refused < StandardError; end
 

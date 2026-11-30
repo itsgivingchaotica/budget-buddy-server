@@ -25,7 +25,8 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | **L0–L4** | **Ambition level**: L0 portfolio/learning, L1 private beta, L2 public launch, L3 growth, L4 worldwide. Budget Buddy is **L0, designed for L1** (D-029) | `DESIGN_DECISIONS.md` (D-029) · `level:Ln` labels |
 | **SR-1** | **Security requirement 1:** never link an existing account to a Kinde login on an unverified email | Implementation plan |
 | **TD1–TD5** | Known **technical debt** accepted for the MVP | Implementation plan |
-| **K1–K14** | **Known issues** found in the Copilot-era code | `docs/PROGRESS.md` |
+| **K1–K14** (no hyphen) | **Known issues** from the Copilot-era audit, before M1 | `docs/PROGRESS.md` |
+| **K-n** (hyphen) | **Bugs found since M1** (K-1, K-2, …), each fixed in its own PR or alongside the task that found it | the task tables below · GitHub issues |
 | **X1–X13** | **Mismatches** between the old plan and the code, found in the audit | `ARCHITECTURE.md` |
 | **Task IDs** (below) | One reviewable piece of build work | Implementation plan |
 
@@ -39,6 +40,7 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | K-2 | Tidy bill names | Detected bills were named with the raw bank text ("NETFLIX.COM"); now they get a readable name ("Netflix"), and the bank's own key is kept for matching. |
 | K-3 | Emergency fund date | An emergency fund couldn't take a date (question 4 had no option, and Add a date on the draft was ignored); now it can, so the coach can work out a weekly amount. |
 | K-4 | Redraft after answers change | Step 4 kept showing a draft made before the user changed an answer; now a changed answer makes that draft out of date, so the coach drafts again. |
+| K-5 | Figure check missed amounts without $ | The coach wrote "everyday spending at 941.62" with no $ sign, so the figure check skipped it; now amounts with cents are checked with or without "$", and the coach is asked to always write "$". Found by the C4 simulator run (QA1). ✅ (K-n = bugs found since M1; K1–K14 without a hyphen = the Copilot-era audit.) |
 | KA | Kinde API audience | Registering the API in Kinde so login tokens say they're meant for our server. ✅ |
 | S1b | Require login | Every API endpoint rejects requests without a valid token. ✅ |
 | S2 | `/me` and user linking | The server finds or creates your user record from your Kinde login. ✅ |
