@@ -2,12 +2,12 @@
 #
 #   bin/rails demo:generate[dir]   write the synthetic CSVs + golden.csv (default tmp/demo)
 #   bin/rails demo:seed            import them for the demo user through the real pipeline
-#   bin/rails demo:reset [USER_EMAIL=you@example.com]
-#                                  delete the demo user's (or that user's) imported data (development only)
+#   bin/rails demo:reset [USER_EMAIL=…]   a true first run: accounts, imports, plan data and onboarding answers gone
 #   bin/rails demo:seed USER_EMAIL=you@example.com
 #   bin/rails "demo:home_state[normal]" [USER_EMAIL=…]   no_plan | normal | over, for Home screenshots
 #   bin/rails "demo:onboarding_state[interview]" [USER_EMAIL=…]   accounts | interview | merchants | plan, no answers
 #   bin/rails demo:sample_plan [USER_EMAIL=…]   a stand-in plan (budgets, bills, a goal) for checking Home/Plan
+#   bin/rails demo:figures_audit [USER_EMAIL=…]   Q1: Home, Plan and the coach agree on every figure (fails and lists differences)
 #   bin/rails "demo:coach_ask[question]" [USER_EMAIL=…]   AS1: ask the coach one question (one or more real Claude calls)
 #   bin/rails demo:plan_draft [USER_EMAIL=…]    PL1: build a coach draft through the real pipeline (one Claude call,
 #                                  or the fallback) and print its figures and text, for the tone review
@@ -32,7 +32,7 @@ namespace :demo do
     puts "Wrote demo files to #{dir}"
   end
 
-  desc "Delete the demo user's (or USER_EMAIL's) imported data (development only), so it can be reloaded"
+  desc "Take the demo user (or a USER_EMAIL demo account) back to a true first run: accounts, imports, plan data and onboarding answers (development only)"
   task reset: :environment do
     email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
     counts = Demo::Reset.call(email:)
@@ -106,5 +106,17 @@ namespace :demo do
     puts "Coach: #{reply.reply}"
     reply.sources.each { |s| puts "  based on: #{s[:label]}" }
     puts "  figure check: #{reply.figure_check}"
+  end
+
+  desc "Q1: check that Home, Plan and the coach show the same figures for the demo user (or a USER_EMAIL demo account)"
+  task figures_audit: :environment do
+    email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
+    Demo::Account.check!("figures_audit", email:, env: Rails.env)
+    user = User.find_by_email_ci(email) || abort("No user with that email. Sign in once in the app (or run demo:seed) first.")
+    checks = Demo::FiguresAudit.call(user)
+    puts Demo::FiguresAudit.report(checks)
+    abort "Figures differ (see DIFF lines)." unless checks.all?(&:ok?)
+  rescue Demo::Account::Refused => e
+    abort e.message
   end
 end
