@@ -23,7 +23,7 @@ class OutlookTest < ActionDispatch::IntegrationTest
                    "items" => [{ "obligation_id" => ob.id, "name" => "Rent", "amount" => "1200.00", "due_on" => "2026-11-23",
                                  "paid" => false, "paid_on" => nil, "overdue" => false }] }, body["bills_due"])
     assert_equal [], body["goal_contributions"]
-    assert_includes body["assumptions"], "Based on transactions imported through 2026-11-20."
+    assert_includes body["assumptions"], "Based on transactions imported through Fri, Nov 20."
   end
 
   test "a new user with nothing yet: no_plan, zeros" do

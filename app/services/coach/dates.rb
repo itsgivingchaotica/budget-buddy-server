@@ -25,6 +25,16 @@ module Coach
       date.to_s
     end
 
+    # "Sun, Nov 29", or "Sun, Nov 29, 2025" when the year isn't today's: the
+    # client's formatDayWithWeekday style. Also used outside the coach (#52:
+    # Home's "imported through" line).
+    def weekday_day(date, today)
+      d = date.is_a?(Date) ? date : Date.iso8601(date.to_s)
+      "#{d.strftime('%a')}, #{day(d, today)}"
+    rescue Date::Error
+      date.to_s
+    end
+
     # "November", or "June 2028" when the year isn't today's.
     def month(year_month, today)
       d = Date.iso8601("#{year_month}-01")
