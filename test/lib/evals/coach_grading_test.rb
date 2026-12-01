@@ -94,4 +94,18 @@ class Evals::CoachGradingTest < ActiveSupport::TestCase
     assert_not g.("You have $300 for dinner, but you're $16.70 over this week.").passed, "presented as account data"
     assert_not g.("Your $300 budget is already $16.70 over.").passed
   end
+
+  test "#61: a date in a reply must be one of the tools' labels (or today's); a dropped year fails" do
+    goals = [{ name: "get_goal_status", input: {}, result: { "goals" => [{ "target_date" => "2027-05-20", "target_date_label" => "May 20, 2027",
+                                                                          "payoff" => { "payoff_month" => "2028-06", "payoff_month_label" => "June 2028" } }],
+                                                              "data_through_label" => "Nov 15" } }]
+    style = ->(text) { grade({}, text, calls: goals).style }
+    assert_equal [], style.("You'll reach it by May 20, 2027, and the card is paid off in June 2028.")
+    assert_equal [], style.("By November 15 your data was in; paid off in Jun 2028."), "full or short month names, same date"
+    assert_equal ["date not from a tool label: May 20"], style.("You'll reach it by May 20.")
+    assert_equal ["date not from a tool label: Dec 13"], style.("The next milestone is projected for Dec 13.")
+    assert_equal ["date not from a tool label: July 2028"], style.("The card is paid off in July 2028.")
+    assert_equal [], style.("Today, Nov 20, you're on track."), "today's label (from the frozen date) is allowed"
+    assert_equal [], style.("Since September you've saved a lot."), "a month on its own isn't a date"
+  end
 end

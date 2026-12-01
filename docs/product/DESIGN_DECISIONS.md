@@ -350,6 +350,16 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-040 — Coach date labels, refusals and hedging (#61)
+
+**Status:** Approved (owner, 2026-11-30). Built in server #61; spec amended (`SPEC_COACH_QA.md` §3, §4, §9). Evals: `docs/evals/coach-2026-12-01.md` and `docs/evals/coach-2026-12-01-projections.md`.
+
+- **Date labels in code:** every date in a tool result carries a Rails-made label ("Nov 15"; "May 20, 2027" when not this year; months "November" / "June 2028"). The coach copies labels exactly and never writes a date itself. EV2 fails any date in a reply that isn't one of that answer's labels (or today's).
+- **Declining:** when the coach declines, it mentions no dates or amounts. Result: invented dates in the other-user refusal went from 2 of 3 runs to 0 of 3.
+- **Hedging:** C kept: projected figures are described "at your current pace / payment" instead of "about"; hedging went from 4 hedged answers in 3 runs (car-fund 3 of 3, card-payoff 1 of 3) to 0 in 3 runs (21 of 21 fully passed in every run).
+
+---
+
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |
