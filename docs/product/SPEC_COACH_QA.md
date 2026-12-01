@@ -1,6 +1,6 @@
 # Budget Buddy — Coach Q&A spec (AS1 coach Q&A, AS2 coach Q&A limits, EV2 coach Q&A eval, C4 coach chat screen)
 
-**Status:** APPROVED by the product owner (2026-11-25), including the §11 choices. **Amended 2026-11-29/30 (owner approved, D-036, D-038):** §3, §4, §5.1, §5.3, §5.6, §9, §10; §3, §4 and §9 date labels (#61, owner 2026-11-30). Milestone 2.
+**Status:** APPROVED by the product owner (2026-11-25), including the §11 choices. **Amended 2026-11-29/30 (owner approved, D-036, D-038):** §3, §4, §5.1, §5.3, §5.6, §9, §10; §7 and §8 (`actions`, owner 2026-11-29, for C4); §3, §4 and §9 date labels (#61, owner 2026-11-30). Milestone 2.
 **Builds on:** MVP_SCOPE P10 and success criterion 2 ("every figure the coach states matches the app"); D-002 (AI proposes, Rails calculates); D-008 (privacy); D-016 (tool calling, eval); D-021 (Left to spend); `TARGET_MVP_ARCHITECTURE.md` §5 (tool loop ≤ 4 rounds).
 **Depends on:** AN1/AN2 (spending analytics), W1 (Home outlook), G1/G2 (goals and goal maths). The coach adds no maths of its own: every tool returns an existing service's output.
 
@@ -140,9 +140,12 @@ Response 200:
       "label": "Spending · Nov 1–21 · data through Nov 21"
     }
   ],
-  "figure_check": "passed"
+  "figure_check": "passed",
+  "actions": []
 }
 ```
+
+**`actions` (owner, 2026-11-29, for C4):** links the app shows under that answer, decided by code from the tool results, never by the model. The only one in the MVP is `"make_plan"`: present when any `get_budget_vs_actual` call in the answer returned `plan_exists: false` (a tool error doesn't count). Otherwise `[]`.
 
 Errors: 422 (empty or too-long question, too many messages); 429 `rate_limited` or `ai_cap_reached` with a friendly message; 503 `coach_unavailable` (Claude error or timeout after one retry). All other app features keep working.
 
@@ -154,7 +157,7 @@ Design to follow on the canvas; key behaviour:
 - **Messages:** user bubbles right; coach bubbles left with the small mascot avatar (D-020); the **sources line** in small text under each coach answer.
 - **Sending:** typing indicator; input disabled while waiting; error bubble with Retry for 429/503.
 - **History:** kept in memory (Zustand, not persisted); cleared on log out. "New chat" button clears it.
-- **No plan yet:** if `get_budget_vs_actual` reports `plan_exists: false`, the coach says so and offers the plan flow (link to Home "Make a plan").
+- **No plan yet:** if `get_budget_vs_actual` reports `plan_exists: false`, the coach says so and the app shows a "Make a plan" link under that answer, from the response's `actions: ["make_plan"]` (§7).
 - **Accessibility:** new answers announced to VoiceOver; chips and Send are real buttons ≥ 44 pt.
 
 ## 9. EV2 (coach Q&A eval)
