@@ -13,6 +13,14 @@ class Coach::DatesTest < ActiveSupport::TestCase
     assert_equal "soon", Coach::Dates.day("soon", TODAY), "not a date: left as it is"
   end
 
+  # #52 (server): Home's "imported through" line, in the client's weekday style.
+  test "weekday_day: 'Sun, Nov 29' this year, 'Wed, Dec 31, 2025' another year" do
+    assert_equal "Sun, Nov 29", Coach::Dates.weekday_day("2026-11-29", TODAY)
+    assert_equal "Fri, Nov 20", Coach::Dates.weekday_day(Date.new(2026, 11, 20), TODAY)
+    assert_equal "Wed, Dec 31, 2025", Coach::Dates.weekday_day("2025-12-31", TODAY)
+    assert_equal "soon", Coach::Dates.weekday_day("soon", TODAY), "not a date: left as it is"
+  end
+
   test "labelled: a label next to every date and month, nested too; dates in coverage notes replaced; nothing else touched" do
     result = {
       "from" => "2026-11-01", "count" => 3, "amount" => "12.40", "id" => "2026",

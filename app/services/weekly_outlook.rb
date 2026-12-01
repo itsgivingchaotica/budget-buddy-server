@@ -123,7 +123,7 @@ class WeeklyOutlook
   def assumptions(data_through, uncategorized_count)
     list = ["Only everyday (flexible) categories count; bills are listed separately.",
             "Weekly share = your monthly budget spread evenly across the days of the month."]
-    list << (data_through ? "Based on transactions imported through #{data_through.iso8601}." : "No transactions imported yet.")
+    list << (data_through ? "Based on transactions imported through #{Coach::Dates.weekday_day(data_through, @today)}." : "No transactions imported yet.")
     if uncategorized_count.positive?
       list << "Includes #{uncategorized_count} uncategorized transaction#{'s' unless uncategorized_count == 1}; " \
               "money coming in isn't counted until it's categorized."
