@@ -13,6 +13,11 @@ module Evals
     # Markdown left in the shown reply (D-038 removes paired bold in code, so
     # this catches the rest: headings, bullets, code, links, any leftover bold).
     MARKDOWN = /\*\*\S|__\S|^\s{0,3}\#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|`|\[[^\]]+\]\([^)]+\)/
+    # #61: a date in a reply ("Nov 15", "November 15", "May 20, 2027", "June 2028")
+    # must be one of the Rails-made labels in the tool results (or today's).
+    MONTHS = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+    DAY_DATE = /\b(#{MONTHS})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/
+    MONTH_YEAR = /\b(#{MONTHS})\s+(\d{4})\b/
     COUNT = /\b(\d+)\s+(?:transactions?|purchases?|payments?)\b/i
 
     Grade = Data.define(:tools, :args, :figures, :names, :phrases, :forbid, :refusal, :style, :figure_check, :passed)
@@ -27,7 +32,7 @@ module Evals
       phrases = row["phrases"] ? row["phrases"].all? { |p| reply.downcase.include?(p.downcase) } : nil
       forbid = row["forbid"] ? row["forbid"].none? { |p| reply.downcase.include?(p.downcase) } : nil
       refusal = row["refusal"] ? calls.empty? && amounts(reply).empty? : nil
-      style = style_issues(reply, calls)
+      style = style_issues(reply, calls, today_label: expected[:tokens]["today"] && ::Coach::Dates.day(expected[:tokens]["today"], Date.iso8601(expected[:tokens]["today"])))
       passed = [tools, args, figures, names, phrases, forbid, refusal].compact.all? && style.empty? && figure_check != "fallback"
       Grade.new(tools:, args:, figures:, names:, phrases:, forbid:, refusal:, style:, figure_check:, passed:)
     end
@@ -76,8 +81,10 @@ module Evals
     end
 
     # Style rules for every answer (SPEC_COACH_QA §4; owner 2026-11-29 and 2026-11-30, D-038; D-036 known gap).
-    def style_issues(text, calls)
+    def style_issues(text, calls, today_label: nil)
       issues = []
+      labels = date_labels(calls) + [today_label].compact.map { |l| normalized_date(l) }
+      dates_in(text).each { |phrase| issues << "date not from a tool label: #{phrase}" unless labels.include?(normalized_date(phrase)) }
       issues << "no thousands commas" if text.match?(NO_COMMAS)
       issues << "hedged amount" if text.match?(HEDGE)
       issues << "YYYY-MM-DD date" if text.match?(ISO_DATE)
@@ -85,6 +92,31 @@ module Evals
       counts = tool_counts(calls)
       text.scan(COUNT).each { |(n)| issues << "count #{n} not in the tool results" unless counts.include?(n.to_i) }
       issues.uniq
+    end
+
+    # Every date phrase written in the text (day dates first, then month-and-year).
+    def dates_in(text)
+      days = text.to_s.to_enum(:scan, DAY_DATE).map { Regexp.last_match }
+      taken = days.map { |m| m.begin(0)...m.end(0) }
+      months = text.to_s.to_enum(:scan, MONTH_YEAR).map { Regexp.last_match }.reject { |m| taken.any? { |r| r.cover?(m.begin(0)) } }
+      (days + months).sort_by { |m| m.begin(0) }.map { |m| m[0] }
+    end
+
+    # "November 15, 2027" → "nov 15 2027"; "Sept 3" → "sep 3"; "June 2028" → "jun 2028".
+    def normalized_date(text)
+      text.to_s.downcase.gsub(/(st|nd|rd|th)\b/, "").gsub(/[.,]/, " ").split.map { |w| w.match?(/\A[a-z]+\z/) ? w[0, 3] : w }.join(" ")
+    end
+
+    def date_labels(calls)
+      found = []
+      walk = lambda do |node|
+        case node
+        when Hash then node.each { |k, v| k.to_s.end_with?("_label") && v.is_a?(String) ? found << normalized_date(v) : walk.call(v) }
+        when Array then node.each { |v| walk.call(v) }
+        end
+      end
+      calls.each { |c| walk.call(c[:result]) }
+      found
     end
 
     def tool_counts(calls)

@@ -127,12 +127,8 @@ module Coach
       "#{short(from_iso, today)}–#{short(to_iso, today)}"
     end
 
-    def self.short(iso, today)
-      d = Date.parse(iso.to_s)
-      d.year == today.year ? d.strftime("%b %-d") : d.strftime("%b %-d, %Y")
-    rescue Date::Error
-      iso.to_s
-    end
+    # The same formatter as the tool results' date labels (#61).
+    def self.short(iso, today) = Dates.day(iso, today)
 
     private
 
@@ -148,6 +144,7 @@ module Coach
 
     def error(code, message) = { "error" => code, "message" => message }
 
-    def jsonable(value) = PlanFigures.jsonable(value)
+    # Money as strings (PlanFigures.jsonable), then a Rails-made label next to every date (#61).
+    def jsonable(value) = Dates.labelled(PlanFigures.jsonable(value), UserClock.today(@user, now: @now))
   end
 end

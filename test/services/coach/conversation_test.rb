@@ -128,13 +128,15 @@ class Coach::ConversationTest < ActiveSupport::TestCase
     assert_includes log.string, "[coach] tools=get_spending_summary rounds=1 figure_check=passed"
   end
 
-  test "the prompt (§4): dates written as \"Nov 15\" (year only when not this year), exact cents, everyday spending named" do
+  test "the prompt (§4, #61): copy the tools' date labels exactly; exact cents; everyday spending named; a hedging example" do
     client = FakeClient.new(text("Hi."))
     ask(client)
     system = client.calls.first[:system]
-    assert_includes system, "write them as month and day, like \"Nov 15\" for 2026-11-15"
-    assert_includes system, "add the year only when it isn't 2026"
-    assert_includes system, "Never write a date as YYYY-MM-DD."
+    assert_includes system, "Copy those labels exactly. Never write a date yourself, never drop the year from a label, and never write YYYY-MM-DD."
+    assert_includes system, '"May 20, 2027" when the year isn\'t this year'
+    assert_includes system, "- Today: Thursday, Nov 26 (2026-11-26)"
+    assert_includes system, 'say "at your current pace" or "at your current payment" instead of "about"'
+    assert_includes system, "When you decline, don't mention any dates or amounts."
     assert_includes system, 'always with a $ sign, exact cents and thousands commas, like "$2,949.03"'
     assert_includes system, 'Never hedge an exact figure: no "about", "around", "roughly" or "approximately" before an amount from a tool.'
     assert_includes system, "say it's everyday spending"
