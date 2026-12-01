@@ -4,6 +4,15 @@
 
 Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) (revision 2). Task IDs below refer to that plan.
 
+## Standing ground rules (owner)
+
+These apply to every task, on top of `CLAUDE.md` and `IMPLEMENTATION_PLAN.md`.
+
+- **Edits to `docs/product/` are reported** (owner, 2026-11-30): whenever the Builder changes anything in `docs/product/` (specs, decisions, handoffs, the README draft…), the report says which files and what changed, so the owner can sync them to the Planner.
+- **Doc merge conflicts are resolved locally by the Builder** (owner, 2026-11-30), never in the GitHub web editor, followed by a line-by-line loss check of the merged docs against both sides (ignoring table re-spacing). Why: resolving PR #63's conflicts on GitHub dropped D-039 and two PROGRESS sections (restored in #64).
+- **Save point before large edits to uncommitted work** (owner, 2026-11-30): a local `git stash push --keep-index` or WIP commit (squashed later), mentioned in the report.
+- **Discarding git commands are denied** (owner, 2026-11-30): both repos' `.claude/settings.json` deny `git checkout --`, `reset --hard`, `clean`, `restore`, force pushes, `stash drop`/`clear`, `branch -D` and their `git -C` variants (#64, client #44). A safety net, not a security boundary.
+
 ---
 
 ## Day 0 — Setup (2026-11-22) ✅ complete
@@ -1554,3 +1563,16 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - Tests: prompt line; the row's grading (preferred wording, hypothetical, not repeated, account-data framings); server suite **701 pass**; mutation checks 5/5 caught (one needed a sharper test sentence).
 - **Owner choice Q2 (2026-11-30, for the Planner), for the "by coach" marker (client #22):** A. The "By coach" filter chip goes at the end of the account chips, after a small divider, because it's an on/off filter that combines with an account. With it: an empty state ("Nothing categorized by the coach to check"), a VoiceOver selected state, and a 44 pt minimum touch size.
 - **Next, before the Q1 run (owner, 2026-11-30):** a new small issue: the tools return Rails-made date labels that include the year when it isn't this year ("May 20, 2027"); the prompt tells the coach to copy them; EV2 grades it (a 2027 payoff shown as "May 20" is misleading). Optionally a negative hedging example in the prompt ("write '$64.45', not 'about $64.45'"), measured by EV2.
+
+### "By coach" filter #62 (server side of client #22) — committed, PR held for the client (2026-11-30)
+
+- Branch `feature/by-coach-filter` (closes #62). `GET /transactions?source=ai`: the caller's rows Claude categorized that aren't in review; a correction (source "user") drops a row out. Combines with `account_id` and the other filters; another user's rows never appear; any other `source` → 422 `invalid_parameter`. Ownership-matrix row. Tests: the filter (incl. a Claude row still in review, a corrected row, another user's row, account combination, 422); mutation checks 3/3 caught. The PR is held until the client side (#22) is ready, so they merge together (owner, 2026-11-30).
+- **Owner choice (2026-11-30, for the Planner), how a "by coach" row is corrected: A, for "by coach" rows only in the MVP** (correcting any Activity row is M3). Tapping one opens a "Change category" sheet: the row summary (merchant, date, amount) with "Categorized by your coach"; Review's chips (current category marked, 1–2 alternatives, More…); before saving, "Also updates N other rows from <merchant>" when that applies; after saving, an Undo toast, the marker disappears and the row drops out of the filter; real buttons at least 44 pt tall, with VoiceOver announcements; Review card style; in the walkthrough report (tap, change, the N-rows note, Undo).
+- **Owner choice (2026-11-30, for the Planner): a correction also changes the merchant's other "by coach" rows.** `Categorization::Correction` now updates the merchant's other rows that are waiting for review **or** categorized by Claude and not reviewed (source ai), never rows set by the user, a rule or merchant memory, and skips rows already in the picked category; Undo restores all of them. This also applies to picks on Review. `GET /transactions/:id/correction_preview[?category=]` gives the sheet its merchant, current category and 1–2 alternatives (Review's rule: the user's most used categories in the same direction, then Other; `Review.alternatives_for`), and with a category the count for "Also updates N other rows from <merchant>" before saving (same checks as a pick; nothing changes). Tests: by-coach, waiting, user, rule, already-in-category and other-merchant rows, the preview, Undo, refusals, an ownership row; mutation checks 5/5; server suite **705 pass**.
+
+### "By coach" marker, filter and Change category (client #22, server #62) — done (2026-11-30)
+
+- Recorded as **D-039** by the Planner (`DESIGN_DECISIONS.md`, committed with the server PR).
+- **Client (`feature/by-coach-marker`, closes budget-buddy-native#22):** the "by coach" marker on rows the coach categorized and nobody reviewed (`utils/byCoach.ts`, `isByCoach`); the "By coach" chip after a divider at the end of the account chips (combines with an account; selected state; empty state "Nothing categorized by the coach to check"); tapping such a row opens **Change category** (`components/activity/ChangeCategorySheet.tsx`): summary with "Categorized by your coach", the current category marked "now", 1–2 alternatives and More… from the server, "Also updates N other rows from <merchant>" before saving (Save waits for the server's count), Save, then an Undo toast; VoiceOver announcements; 44 pt targets. The Undo toast moved from the Plan screen to `components/brand/UndoToast.tsx` (unchanged). Tests: `utils/__tests__/byCoach.test.ts` (3), `__tests__/activityByCoach.test.tsx` (5); client suite **151 pass**; TypeScript 48; mutation checks 8/8 (one needed a test: Save waits for the count).
+- **Simulator walkthrough (QA1):** `bin/e2e --task by-coach activity-by-coach` passed (filter → sheet → "Also updates 37 other rows from TST* Lantern Noodle House" → saved with Undo → Undo); the row, alternative and count come from the server each run (`.maestro/expected.rb`). Owner reviewed the walkthrough (2026-11-30).
+- **Safety (owner, 2026-11-30):** after a near-miss (an accidental `git checkout -- .` in a command, blocked by Claude Code's safety check), both repos get a `.claude/settings.json` deny list for discarding git commands, and the Builder makes a local save point before large edits to uncommitted work.
