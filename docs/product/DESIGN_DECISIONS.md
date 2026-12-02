@@ -135,7 +135,7 @@ Left to spend over the calendar week; uncategorized counts as spending; conserva
 **Status:** Approved (owner, 2026-11-25). Spec: `claude/SCREENS_WELCOME.md` (C9 welcome and account screens).
 
 - **Welcome:** Option A "forest morning" on the canvas page "Welcome & account": light Birch screen; forest-clearing illustration with the mascot on a tree stump beside a jar of saved acorns; two-tone "Budget / Buddy" name; tagline from the brief; Pine "Sign in" and outlined "Create an account"; one-line Terms and Privacy. Option B "Buddy note" (dark Pine, mascot on a banknote) kept on the canvas as a rejected alternative.
-- **After sign-in:** no accounts → Activity tab (first run); otherwise Home.
+- **After sign-in:** ~~no accounts → Activity tab (first run); otherwise Home.~~ Amended by D-041 (2026-12-01): always Home; a user with no plan sees the set-up or plan card there.
 - **Sign-in and create-account forms** stay Kinde's hosted pages; the owner brands them in the Kinde dashboard (logo, colours).
 - **Log out:** moves from the Home placeholder to an account sheet opened from the user's initial on Home; no confirm dialog.
 
@@ -357,6 +357,18 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Date labels in code:** every date in a tool result carries a Rails-made label ("Nov 15"; "May 20, 2027" when not this year; months "November" / "June 2028"). The coach copies labels exactly and never writes a date itself. EV2 fails any date in a reply that isn't one of that answer's labels (or today's).
 - **Declining:** when the coach declines, it mentions no dates or amounts. Result: invented dates in the other-user refusal went from 2 of 3 runs to 0 of 3.
 - **Hedging:** C kept: projected figures are described "at your current pace / payment" instead of "about"; hedging went from 4 hedged answers in 3 runs (car-fund 3 of 3, card-payoff 1 of 3) to 0 in 3 runs (21 of 21 fully passed in every run).
+
+---
+
+## D-041 — Land on Home after sign-in; the set-up card (client #53)
+
+**Status:** Approved (owner, 2026-12-01). Built in budget-buddy-native#53. Amends D-023's "After sign-in" line.
+
+- **After sign-in:** every user lands on Home, with or without a plan. The first run no longer starts on Activity: since M2 it starts from the no-plan card (SPEC_ONBOARDING_PLAN §1).
+- **No-plan card, on Home and on the Plan tab alike:**
+  - **No transactions yet** (no accounts, or accounts added without importing): "Let's get you set up. Add your accounts and transactions, and I'll help you make a plan." Button: "Get started".
+  - **Transactions but no plan:** unchanged: "Your transactions are in. Answer a few questions…", button "Make a plan with your coach", "Takes about 3 minutes".
+  - Both buttons open onboarding step 1. Code decides which card from the accounts list (any account with transactions); if the accounts can't be loaded, the set-up card shows.
 
 ---
 
