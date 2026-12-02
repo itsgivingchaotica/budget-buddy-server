@@ -1617,3 +1617,9 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Sign-in:** `postLoginRoute()` always returns Home; `signInFlow` no longer counts accounts. D-023's "After sign-in" line amended; D-041 added in `docs/product/DESIGN_DECISIONS.md` (reported for the Planner sync).
 - **No-plan card:** `noPlanVariant(accounts)` (`utils/home.ts`): "setup" until some account has `transaction_count > 0`, also when the accounts can't be loaded; Home and Plan pass it to `NoPlanCard`. Set-up card: "Let's get you set up", "Get started", no "Takes about 3 minutes" line. Both buttons open onboarding step 1.
 - **Tests:** client 166/166 (4 new), tsc baseline 48/48; mutation checks (`> 0` → `>= 0`; route → `/activity`) each failed tests. Maestro: new `setup-card` flow (state first_run, 36 s, passed); `first-run` now taps Get started.
+
+### READMEs at the end of M2: #29 + client #24 — done, uncommitted (2026-12-01)
+- **Placeholders filled** on both `docs/readme-m2` branches (rebased on main): test counts (716 server, 166 client), TypeScript baseline 48, Q1 4:51 on the phone (simulator 4:59 and 5:03 iPhone 16, 5:06 iPhone SE), figures audit 14 of 14. Client Welcome row: every sign-in lands on Home (D-041).
+- **Screenshots:** a new Maestro flow `readme` (state normal: Home, Activity → Review, Plan, Coach's car-fund answer), committed as `docs/readme/` (server) and `screens/readme/` (client), ~1 MB per repo.
+- **Verify:** fresh clones on the dev Mac: bundle install, `db:create db:schema:load db:seed` and 716 tests on throwaway databases; `npm ci`, `tsc:check` 48, 166 tests. Not tried on a second machine. On a cold Jest cache with the simulator and Metro running, 0–4 screen tests hit the 20 s timeout (K-1); CI is unaffected.
+- **Side effect:** Rails' development `db:create`/`db:drop` also act on `bb_server_test`; the clone's cleanup dropped it. Recreated with `RAILS_ENV=test bin/rails db:create db:schema:load`; 716 tests pass.
