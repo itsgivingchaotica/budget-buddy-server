@@ -49,7 +49,7 @@ The categorization pipeline is measured offline (`bin/rails eval:categorization`
 
 The easy set mostly proves the keyword rules cover the demo data, which is why the hard set exists: unfamiliar merchants, messy descriptions, person-to-person payments and refunds. The metric that matters most is the first row: *a wrong category the user never sees*. A row sent to review only costs a tap.
 
-A rerun on 2026-11-30 (after the demo data gained a prompt-injection row) gave the same easy-set result and 98.4% / 98.3% on the hard set, with no transfers miscategorized: the hard set is hand-written, so the change is run-to-run variation in Claude.
+A rerun on 2026-11-30 (after the demo data gained a prompt-injection row) gave the same easy-set result and 98.4% / 98.3% on the hard set, with no transfers miscategorized: the hard set is hand-written, so the change is run-to-run variation in Claude. Accuracy counts only the rows the app categorized without review, because those are the ones the user never checks: in the rerun, 61 of 62 on the hard set (80 rows, 18 sent to review) and 59 of 60 with Claude only (80 rows, 20 sent to review). Rows sent to review are measured separately (the second row of the table).
 
 The coach is measured the same way (`bin/rails "eval:coach[3]"`, EV2): 21 golden questions at a frozen date, expected figures computed by the services, answers graded by code (no model judges another).
 
@@ -123,7 +123,7 @@ As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - GitHub Actions on every push and pull request: Rails tests against Postgres 17; client type check (may not exceed the recorded baseline) and Jest tests. CI never calls the AI.
 - Every feature merged through a pull request with a green check.
 - **Simulator walkthroughs (QA1):** before a screen change is reviewed, Maestro drives the app on the iOS Simulator against demo data and writes a walkthrough report (video, a card per step, the endpoint and service behind each figure). Each run reads the figures the screen should show from the server, so a flow fails when screen and server disagree. Example: the first coach run caught a gap in the figure check (K-5): the coach wrote "941.62" without a "$", which the check didn't look at; it now checks amounts with or without "$".
-- **Timed first run (Q1):** a brand-new user from sign-in to an approved plan on Home, hand-timed on an iPhone: **4:51** (target: under 5 minutes). The same run automated in the simulator, from app launch, through the real file picker: 4:59 and 5:03 on an iPhone 16 and 5:06 on an iPhone SE. Afterwards `bin/rails demo:figures_audit` confirms Home, Plan and the coach agree on every figure (14 of 14).
+- **Timed first run (Q1):** **4:51 from sign-in to an approved plan, one hand-timed run on a real iPhone, demo data** (target: under 5 minutes). The same run automated in the simulator, from app launch, through the real file picker: 4:59 and 5:03 on an iPhone 16 and 5:06 on an iPhone SE. Afterwards `bin/rails demo:figures_audit` confirms Home, Plan and the coach agree on every figure (14 of 14).
 - **AI-assisted development:** built with Claude (product and design in a Claude Project, implementation in Claude Code) under explicit rules: specs approved before building, no commit without review, mutation checks on key tests. Decision log: [`docs/product/DESIGN_DECISIONS.md`](docs/product/DESIGN_DECISIONS.md).
 
 ## Running it locally
