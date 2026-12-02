@@ -4,7 +4,11 @@
 
 Built as a portfolio project to show how to put AI into a real full-stack product *responsibly*: the AI suggests, chooses and explains; **Rails does every calculation**; the user decides.
 
-<!-- {{SCREENSHOTS}}: one row of 4 phone screenshots (demo data): Home, Activity → Review, Plan, Coach. -->
+| Home | Activity → Review | Plan | Coach |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/readme/01-home.png" width="200" alt="Home: left to spend this week, bills due, goals"> | <img src="docs/readme/02-review.png" width="200" alt="Activity Review: merchants the AI was unsure about, one pick per merchant"> | <img src="docs/readme/03-plan.png" width="200" alt="Plan: the month's everyday budgets against spending"> | <img src="docs/readme/04-coach.png" width="200" alt="Coach: a goal question answered from the app's own numbers, with its source"> |
+
+<sub>iOS Simulator (iPhone 16), synthetic demo data.</sub>
 
 | Rails 7.1 API | PostgreSQL | Expo / React Native (TypeScript) | Claude (Anthropic API) | Kinde auth | GitHub Actions |
 |---|---|---|---|---|---|
@@ -115,16 +119,16 @@ As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Testing and CI
 
-- **Tests at the end of M2:** {{SERVER_TEST_COUNT}} server tests (Minitest), {{CLIENT_TEST_COUNT}} client tests (Jest), TypeScript errors held at the recorded baseline ({{TS_BASELINE}}). Key tests are hand-calculated worked examples, followed by mutation checks (the logic is broken on purpose and every break must be caught).
+- **Tests at the end of M2:** 716 server tests (Minitest), 166 client tests (Jest), TypeScript errors held at the recorded baseline (48). Key tests are hand-calculated worked examples, followed by mutation checks (the logic is broken on purpose and every break must be caught).
 - GitHub Actions on every push and pull request: Rails tests against Postgres 17; client type check (may not exceed the recorded baseline) and Jest tests. CI never calls the AI.
 - Every feature merged through a pull request with a green check.
 - **Simulator walkthroughs (QA1):** before a screen change is reviewed, Maestro drives the app on the iOS Simulator against demo data and writes a walkthrough report (video, a card per step, the endpoint and service behind each figure). Each run reads the figures the screen should show from the server, so a flow fails when screen and server disagree. Example: the first coach run caught a gap in the figure check (K-5): the coach wrote "941.62" without a "$", which the check didn't look at; it now checks amounts with or without "$".
-- **Timed first run (Q1):** a brand-new user from sign-in to an approved plan on Home, hand-timed on an iPhone: **{{Q1_PHONE_TIME}}** (target: under 5 minutes). The same run automated in the simulator, from app launch, through the real file picker: {{Q1_SIM_IPHONE16}} on an iPhone 16 and {{Q1_SIM_SE}} on an iPhone SE. Afterwards `bin/rails demo:figures_audit` confirms Home, Plan and the coach agree on every figure ({{Q1_AUDIT}}).
+- **Timed first run (Q1):** a brand-new user from sign-in to an approved plan on Home, hand-timed on an iPhone: **4:51** (target: under 5 minutes). The same run automated in the simulator, from app launch, through the real file picker: 4:59 and 5:03 on an iPhone 16 and 5:06 on an iPhone SE. Afterwards `bin/rails demo:figures_audit` confirms Home, Plan and the coach agree on every figure (14 of 14).
 - **AI-assisted development:** built with Claude (product and design in a Claude Project, implementation in Claude Code) under explicit rules: specs approved before building, no commit without review, mutation checks on key tests. Decision log: [`docs/product/DESIGN_DECISIONS.md`](docs/product/DESIGN_DECISIONS.md).
 
 ## Running it locally
 
-<!-- {{VERIFY}}: not yet run end to end on a clean machine; check before v0.2.0. -->
+<!-- Verified 2026-12-01 in fresh clones on the dev Mac: bundle install, db:create db:schema:load db:seed, 716 server tests; npm ci, tsc:check (48), 166 client tests. Not yet tried on a second machine. -->
 
 You need Ruby 3.3.0, PostgreSQL (CI uses 17), Node 22, Xcode with an iOS Simulator or an iPhone, a [Kinde](https://kinde.com) application and an Anthropic API key. Development uses synthetic data only.
 
