@@ -12,6 +12,8 @@ These apply to every task, on top of `CLAUDE.md` and `IMPLEMENTATION_PLAN.md`.
 - **Doc merge conflicts are resolved locally by the Builder** (owner, 2026-11-30), never in the GitHub web editor, followed by a line-by-line loss check of the merged docs against both sides (ignoring table re-spacing). Why: resolving PR #63's conflicts on GitHub dropped D-039 and two PROGRESS sections (restored in #64).
 - **Save point before large edits to uncommitted work** (owner, 2026-11-30): a local `git stash push --keep-index` or WIP commit (squashed later), mentioned in the report.
 - **Discarding git commands are denied** (owner, 2026-11-30): both repos' `.claude/settings.json` deny `git checkout --`, `reset --hard`, `clean`, `restore`, force pushes, `stash drop`/`clear`, `branch -D` and their `git -C` variants (#64, client #44). A safety net, not a security boundary.
+- **Fresh-clone checks use their own databases** (owner, 2026-12-01): any check in a fresh clone sets its own database names in the clone (`DATABASE_URL`, `BB_DEV_DATABASE`), never the working copy's, and cleans up with `dropdb <its own names>`. Why: in development, Rails' `db:create`/`db:drop` also act on `bb_server_test`, so the README check's cleanup dropped the working copy's test database (#29, recreated).
+- **Database-dropping Rails commands are denied** (owner, 2026-12-01): `bb-server/.claude/settings.json` denies `bin/rails db:drop*`, `bin/rails db:reset*` and the `bundle exec rails` forms (#73). Like the git deny list, a safety net: a command with a prefix (`RAILS_ENV=… bin/rails db:drop`, `cd … &&`) may not match.
 
 ---
 

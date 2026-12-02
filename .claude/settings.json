@@ -31,7 +31,11 @@
       "Bash(git stash clear *)",
       "Bash(git -C * stash clear *)",
       "Bash(git branch -D *)",
-      "Bash(git -C * branch -D *)"
+      "Bash(git -C * branch -D *)",
+      "Bash(bin/rails db:drop*)",
+      "Bash(bin/rails db:reset*)",
+      "Bash(bundle exec rails db:drop*)",
+      "Bash(bundle exec rails db:reset*)"
     ]
   }
 }
