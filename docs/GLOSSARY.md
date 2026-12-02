@@ -41,6 +41,8 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | K-3 | Emergency fund date | An emergency fund couldn't take a date (question 4 had no option, and Add a date on the draft was ignored); now it can, so the coach can work out a weekly amount. |
 | K-4 | Redraft after answers change | Step 4 kept showing a draft made before the user changed an answer; now a changed answer makes that draft out of date, so the coach drafts again. |
 | K-5 | Figure check missed amounts without $ | The coach wrote "everyday spending at 941.62" with no $ sign, so the figure check skipped it; now amounts with cents are checked with or without "$", and the coach is asked to always write "$". Found by the C4 simulator run (QA1). ✅ (K-n = bugs found since M1; K1–K14 without a hyphen = the Copilot-era audit.) |
+| K-6 | Import returns to Plan, not onboarding | After an import started from onboarding, Done for now went to Plan; now it goes back to where the import started. ✅ |
+| K-7 | Number keyboard can't be closed in onboarding | The number keyboard on onboarding's amount fields had no way to close it; now every number field has a Done bar and the keyboard closes on scroll. ✅ |
 | KA | Kinde API audience | Registering the API in Kinde so login tokens say they're meant for our server. ✅ |
 | S1b | Require login | Every API endpoint rejects requests without a valid token. ✅ |
 | S2 | `/me` and user linking | The server finds or creates your user record from your Kinde login. ✅ |
