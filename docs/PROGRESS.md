@@ -1612,3 +1612,8 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Bugs fixed during Q1:** K-6 (import returns to Plan, not onboarding) fixed in client #50; K-7 (number keyboard can't be closed in onboarding) fixed in client #51. Checked: 'Done for now' under the tab bar on the import result. Not a bug (fully visible after scrolling, iPhone SE run); no issue opened.
 - **AI use:** 29,709 tokens on the timed run's day for the phone account (cap 200,000).
 - **Walkthrough reviewed (owner, 2026-12-01):** `test-runs/2026-12-01-Q1-3/REPORT.html`.
+
+### #53 (land on Home after sign-in; set-up card) client #53 + D-041 — done, uncommitted (2026-12-01)
+- **Sign-in:** `postLoginRoute()` always returns Home; `signInFlow` no longer counts accounts. D-023's "After sign-in" line amended; D-041 added in `docs/product/DESIGN_DECISIONS.md` (reported for the Planner sync).
+- **No-plan card:** `noPlanVariant(accounts)` (`utils/home.ts`): "setup" until some account has `transaction_count > 0`, also when the accounts can't be loaded; Home and Plan pass it to `NoPlanCard`. Set-up card: "Let's get you set up", "Get started", no "Takes about 3 minutes" line. Both buttons open onboarding step 1.
+- **Tests:** client 166/166 (4 new), tsc baseline 48/48; mutation checks (`> 0` → `>= 0`; route → `/activity`) each failed tests. Maestro: new `setup-card` flow (state first_run, 36 s, passed); `first-run` now taps Get started.
