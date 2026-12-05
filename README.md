@@ -4,6 +4,8 @@
 
 Built as a portfolio project to show how to put AI into a real full-stack product *responsibly*: the AI suggests, chooses and explains; **Rails does every calculation**; the user decides.
 
+https://github.com/user-attachments/assets/2ac28250-ec39-44d3-bfb5-1e4c758536ca
+
 | Home | Activity → Review | Plan | Coach |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/readme/01-home.png" width="200" alt="Home: left to spend this week, bills due, goals"> | <img src="docs/readme/02-review.png" width="200" alt="Activity Review: merchants the AI was unsure about, one pick per merchant"> | <img src="docs/readme/03-plan.png" width="200" alt="Plan: the month's everyday budgets against spending"> | <img src="docs/readme/04-coach.png" width="200" alt="Coach: a goal question answered from the app's own numbers, with its source"> |
