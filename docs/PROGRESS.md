@@ -1631,3 +1631,11 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Releases:** "v0.2.0 — M2 complete", tags on server `2b74c68` and client `07313e3` (the client release was created from a separately made tag after two HTTP 500s from GitHub; nothing partial was left). The owner adds the demo video.
 - **Figures in the notes, labelled:** Q1 4:51 from sign-in to an approved plan, one hand-timed run on a real iPhone, demo data; categorization re-run (2026-11-30): easy set (300 rows) 100.0% (257/257), hard set (80 rows) 98.4% (61/62), hard set Claude only (80 rows) 98.3% (59/60), 0 transfer critical errors (accuracy counts only rows categorized without review: 18 and 20 hard-set rows went to review); plan drafting 0 of 30 fallbacks (3 runs of 10); coach eval 21 of 21 in each of 3 runs; 716 server and 166 client tests.
 - **READMEs:** Q1 line worded like the releases; the server README explains the hard set's denominators.
+
+## Milestone 3: Deploy (handoff #09)
+
+### Docs PR `docs/m3-scope` — done, uncommitted (2026-12-05)
+- **M3_SCOPE.md** committed as Approved (owner, 2026-12-05); Q-37–Q-43 and Q-45–Q-46 answered in §12, Q-44 (banks for IMP2, bank CSV import) open for M4. Handoff #09 committed unchanged.
+- **DESIGN_DECISIONS.md:** D-042–D-050 added after D-041 (short entries pointing to M3_SCOPE §3–§4). D-043 notes D-050's change to CloudFront's default address; D-048 supersedes D-029 for production only, and D-029 says so. Register: Q-44 open; Q-37–Q-43, Q-45–Q-46 resolved.
+- **GLOSSARY.md:** M3 renamed "Deploy", M4 "v1 features"; rows for the 13 M3 task IDs, IMP1, IMP2, IMP3+ and Q-37–Q-46.
+- **GitHub (owner's OK, 2026-12-05):** "M3 v1" renamed "M3 Deploy" and "M4 v1 features" created in both repos. Moved to M4 with a reason each: server #43, #31; client #36, #28, #27, #58, #25. Kept in M3: server #30 (Ruby 3.3.x, its own PR before DK2) and client #26 (Kinde 2.x; moves to M4 unless WEB0 finds WEB1 or IOS1 needs it). Task issues: docs #78, DK1–OPS1 server #79–#87 and client #62–#65, IMP1 #88 and IMP2 #89 in M4; linked in M3_SCOPE's traceability.

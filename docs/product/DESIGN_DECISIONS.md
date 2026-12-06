@@ -220,7 +220,7 @@ Following advice from an experienced AI engineer: build scripts and deterministi
 
 ## D-029 — Ambition level (project-build-workflow)
 
-**Status:** Approved (owner, recorded by the Builder 2026-11-27).
+**Status:** Approved (owner, recorded by the Builder 2026-11-27). **Superseded for production only by D-048 (2026-12-05):** production is an L1 private beta; development, CI, evals and screenshots stay at L0 with synthetic data.
 
 **L0 (portfolio / learning), designed for L1 (private beta).** Synthetic demo data only; build what L0 needs, and make hard-to-reverse choices (money as decimal, time in UTC shown in the user's zone, user-owned data, hosted auth) so a move to L1 doesn't need a rewrite. Recorded as D-029 because D-001 was already taken.
 
@@ -372,6 +372,87 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-042 — Hosting: one EC2 t4g.micro running Docker Compose (Rails + Postgres)
+
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §3.
+
+- One Graviton t4g.micro (1 GiB, 1 GB swap), Rails and Postgres in Compose, about $11.40 a month. Lightsail (no instance role), RDS and Fargate (over budget) and App Runner (closed to new customers) were rejected.
+- Accepted trade-off: no point-in-time recovery; recovery point ≤ 24 hours or since the last deploy (D-046). RDS is the L2 path.
+
+---
+
+## D-043 — One CloudFront distribution, same origin, HTTPS end to end
+
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4. **Amended by D-050:** the public URL is CloudFront's default `https://dxxxx.cloudfront.net` address, not the owner's domain; the domain names the origin only.
+
+- Web build from a private S3 bucket (Origin Access Control); `/api/*` and `/up` to the EC2 origin, uncached, forwarding `Authorization` and query strings. The iPhone app uses the same API URL.
+- CloudFront → origin is HTTPS only (Caddy with Let's Encrypt); the security group accepts only CloudFront's prefix list; no SSH port; no CORS origins in production.
+
+---
+
+## D-044 — Deploys with GitHub OIDC and SSM, no keys, no SSH
+
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4.
+
+- GitHub OIDC with two deploy roles (`bb-server-deploy`, `bb-web-deploy`), each trusted only for its repo's `production` environment; instance role `bb-server-instance` with least privilege.
+- Server flow: CI green on `main` → arm64 image → ECR (SHA tags) → SSM runs `deploy.sh`: backup, migrate once, up, `/up` check, roll back on failure. Proof: zero access keys in the credential report.
+
+---
+
+## D-045 — Secrets in SSM Parameter Store
+
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4.
+
+- Standard-tier `SecureString` parameters under `/bb/prod/`, written by the deploy script to a root-only env file (mode 600). Never in the image, the repo, logs or Actions output.
+
+---
+
+## D-046 — Encrypted backups with a restore drill that never leaves AWS
+
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4.
+
+- Encrypted EBS; `pg_dump -Fc` nightly and before every deploy to a versioned, private bucket with SSE-KMS (customer-managed key), expiring after 30 days. The instance can write backups but not read, decrypt or delete them.
+- `bin/restore-drill` runs on the instance into a throwaway container and prints pass/fail only; real data never reaches a laptop. Once in M3, then monthly, logged in `PROGRESS.md`.
+
+---
+
+## D-047 — Sign-in, demo access and cost guard
+
+**Status:** Approved (owner, 2026-12-05; Q-38). Scope: `M3_SCOPE.md` §4.
+
+- Self sign-up closed in Kinde production; the owner invites the 1–3 real users by hand. One shared demo account, reset nightly; its sign-in details are never committed.
+- `demo:reset` touches only `DEMO_USER_ID`, refuses non-demo users, and is tested to leave other users' rows unchanged. Web sign-in through Kinde's React SDK behind the existing auth interface (WEB1). Cost guard: `AI_GLOBAL_DAILY_TOKEN_CAP` plus an Anthropic monthly spend limit.
+
+---
+
+## D-048 — Production is an L1 private beta; the demo account runs alongside
+
+**Status:** Approved (owner, 2026-12-05; Q-43). Scope: `M3_SCOPE.md` §4. **Supersedes D-029 for production only;** development, CI, evals and screenshots stay at D-029 (synthetic data only).
+
+- Production holds real data for the owner and up to 3 invited users, so the L1 must-haves apply: HTTPS end to end, encryption at rest, automated backups with a tested restore, secrets management, privacy basics, data export and delete.
+- Production data is never copied to development and never appears in issues, PRs, logs or reports.
+- Accepted deviations with substitutes: no staging (CI prod-image smoke test, pre-deploy backup, automatic rollback); no third-party error tracker (rotated Docker logs via Session Manager); no point-in-time recovery (recovery point ≤ 24 hours).
+
+---
+
+## D-049 — The owner operates AWS and Docker; the Builder writes and explains
+
+**Status:** Approved (owner, 2026-12-05; Q-45: yes). Scope: `M3_SCOPE.md` §4.
+
+- The Builder writes and explains the Compose files, Dockerfile, CloudFormation, workflows and scripts, and makes no AWS calls. The owner runs every AWS-changing step and the Docker manual tests herself.
+- No Agent Toolkit for AWS in M3. Every DK/INF/DEP/BK PR adds a section to `docs/INFRA_STUDY_NOTES.md` (concept, how we use it, trade-off and alternative, commands run, 5 interview questions with model answers); the understanding check asks the owner to explain the concept back.
+
+---
+
+## D-050 — Stay on the new AWS experience; serve the app on CloudFront's own HTTPS address
+
+**Status:** Approved (owner, 2026-12-05; Q-46: yes). Scope: `M3_SCOPE.md` §4. Amends D-043's public URL.
+
+- The project is limited to us-east-2, so a custom-domain certificate (us-east-1) isn't available without activating advanced features, which would remove the spend limit. Decision: keep the new experience; the public URL is `https://dxxxx.cloudfront.net` for the iPhone app and the web demo.
+- The owner's domain names the origin (`origin.<domain>`, Caddy with Let's Encrypt), so CloudFront → server stays HTTPS. INF1 tries the us-east-1 certificate once; `app.<domain>` is added only if allowed.
+
+---
+
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |
@@ -380,5 +461,6 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 | Q-17 | Re-import cadence and nudges                                          | 4     | Open (v1)                                                                                       |
 | Q-34 | Screen-by-screen journey and layouts for each tab                     | 4/6   | Resolved for the MVP: all four tabs, Welcome and onboarding designed; specs approved            |
 | Q-36 | UP1 Expo upgrade: do it in M1 before the new screens, or defer to v1? | 7     | **Resolved 2026-11-25:** SDK 54 in M1 (`7cc9083`); SDK 54 → 58 + Xcode 26.4 and Kinde 2.x in v1 |
+| Q-44 | Which banks and card issuers do the owner and testers use (with each export's header row only)? | M4 | Open: needed for the M4 IMP2 (bank CSV import) spec, not for M3 (`M3_SCOPE.md` §12) |
 
-Resolved: Q-01–Q-07, Q-09–Q-16, Q-18–Q-33, Q-35 (auth status reported), Q-36.
+Resolved: Q-01–Q-07, Q-09–Q-16, Q-18–Q-33, Q-35 (auth status reported), Q-36, Q-37–Q-43 and Q-45–Q-46 (M3 deploy, answered 2026-12-05 in `M3_SCOPE.md` §12).
