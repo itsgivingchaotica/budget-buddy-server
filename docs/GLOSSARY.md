@@ -21,8 +21,9 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | **P1–P10** | The 10 **MVP features** in priority order | `MVP_SCOPE.md` |
 | **M0** | **Discovery and design**, the stage before building (done before GitHub tracking; its GitHub milestone is closed) | GitHub milestone |
 | **M1 / M2** | **Milestone 1** (Days 1–3: secure foundation, import, categorization) and **Milestone 2** (Days 4–7: plan, goals, Home, coach) | `MVP_SCOPE.md` |
-| **M3** | **v1**, everything deferred from the MVP (GitHub milestone "M3 v1") | `IMPLEMENTATION_PLAN.md` §11 |
-| **L0–L4** | **Ambition level**: L0 portfolio/learning, L1 private beta, L2 public launch, L3 growth, L4 worldwide. Budget Buddy is **L0, designed for L1** (D-029) | `DESIGN_DECISIONS.md` (D-029) · `level:Ln` labels |
+| **M3** | **Deploy**: the demo account at L0 and production as an L1 private beta on AWS under $15/month (GitHub milestone "M3 Deploy"; was "M3 v1") | `product/M3_SCOPE.md` |
+| **M4** | **v1 features**: importers first (IMP1, IMP2, then IMP3+), then the rest deferred from the MVP (GitHub milestone "M4 v1 features") | `IMPLEMENTATION_PLAN.md` §11 · `product/M3_SCOPE.md` §7 |
+| **L0–L4** | **Ambition level**: L0 portfolio/learning, L1 private beta, L2 public launch, L3 growth, L4 worldwide. Budget Buddy is **L0, designed for L1** (D-029); production is an **L1 private beta** from M3 (D-048), development stays L0 | `DESIGN_DECISIONS.md` (D-029) · `level:Ln` labels |
 | **SR-1** | **Security requirement 1:** never link an existing account to a Kinde login on an unverified email | Implementation plan |
 | **TD1–TD5** | Known **technical debt** accepted for the MVP | Implementation plan |
 | **K1–K14** (no hyphen) | **Known issues** from the Copilot-era audit, before M1 | `docs/PROGRESS.md` |
@@ -112,6 +113,45 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | QA1 | Simulator tests and walkthrough reports | The Builder drives the app on the iOS Simulator with Maestro and writes a walkthrough report (video, step cards, what happens underneath) for the owner to review (D-037, handoff #07). |
 | Q1 | Bug-fix and end-to-end check | Run every test and a full manual run on a fresh database. |
 | DEMO | Portfolio packaging | README, architecture diagram, demo script. |
+
+### Deploy (M3, spec: `product/M3_SCOPE.md` §7)
+| ID | Plain name | One sentence |
+|---|---|---|
+| DK1 | Docker Compose for local dev and CI parity | `compose.yaml` runs Postgres, the dev server and the test suite in containers, behaving exactly as CI does. |
+| DK2 | Production image | The arm64 production Docker image and its production config, smoke-tested in CI. |
+| WEB0 | Expo web spike | A read-only test of the app's web export that lists what breaks and estimates WEB1, with a go/no-go. |
+| AWS0 | New AWS account baseline | The owner opens the AWS account and sets spend limits, MFA, budget alerts, the domain and Apple enrolment. |
+| INF1 | Infrastructure as code | One CloudFormation template for the roles, ECR, S3 buckets, KMS key, EC2 server, DNS and parameter names. |
+| DEP1 | Server deploy pipeline | A merge to `main` builds, backs up, migrates, starts and health-checks the server, rolling back on failure. |
+| BK1 | Encrypted backups and restore drill | Nightly and pre-deploy encrypted database dumps, plus a restore drill run on the server. |
+| DS1 | Demo and cost safety | A global daily AI cap, closed sign-up, a demo reset that only touches the demo account, and locked hosts. |
+| PRIV1 | Privacy basics | A privacy note in the app and owner-run tasks to export or delete one user's data. |
+| IOS1 | iPhone production build | A signed build pointing at the live API, shared through TestFlight. |
+| WEB1 | Web sign-in | Kinde's React SDK on web behind the existing auth interface, chosen by `Platform.OS`. |
+| WEB2 | Web build on S3 + CloudFront | Deploys the Expo web build to S3 behind the same CloudFront distribution as the API. |
+| OPS1 | Go-live check and docs | The deployment runbook, as-built architecture and READMEs, and an end-to-end demo run on the live app. |
+
+### Imports (M4)
+| ID | Plain name | One sentence |
+|---|---|---|
+| IMP1 | Venmo CSV import | Reads Venmo's export (detected from its header row) into the existing generic import. |
+| IMP2 | Bank CSV import | One bank adapter driven by a small profile per bank (header, columns, date format, sign rule). |
+| IMP3+ | More import sources | PayPal, Cash App and later sources, each its own adapter into the generic import. |
+
+## Questions (M3)
+
+| ID | Plain name | Answer |
+|---|---|---|
+| Q-37 | Domain for HTTPS end to end | Yes (owner, 2026-12-05). |
+| Q-38 | Demo access | Closed sign-up plus one shared demo account. |
+| Q-39 | AWS account | None usable; open a new one (AWS0). |
+| Q-40 | Infrastructure as code tool | CloudFormation. |
+| Q-41 | Apple Developer Program for TestFlight | Yes. |
+| Q-42 | Import sources | Banks and Venmo are core (IMP1, IMP2); PayPal and Cash App follow (IMP3+). |
+| Q-43 | Approve D-048 (production as an L1 private beta) | Approved. |
+| Q-44 | Which banks and card issuers | Open; needed for the M4 IMP2 spec. |
+| Q-45 | Approve D-049 (owner runs AWS; study notes with each infra PR) | Approved. |
+| Q-46 | Approve D-050 (CloudFront's default address; domain for the origin) | Approved. |
 
 ## Other terms
 
