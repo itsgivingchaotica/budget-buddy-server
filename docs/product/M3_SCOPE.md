@@ -1,6 +1,6 @@
 # Budget Buddy — M3 scope: deploy (demo at L0, real use at L1)
 
-**Status:** Approved (owner, 2026-12-05) · PR #__PR__. The owner accepted every recommendation, added real use, and answered Q-37–Q-43 and Q-45–Q-46 (§12); Q-44 stays open for M4.
+**Status:** Approved (owner, 2026-12-05) · PR #90. The owner accepted every recommendation, added real use, and answered Q-37–Q-43 and Q-45–Q-46 (§12); Q-44 stays open for M4.
 **Traceability:** D-016 (skills to showcase, v1 rows; AWS under $15/month), D-029 (L0, designed for L1), MVP_SCOPE §7 (v1) and §8 (non-goals), status issue #32. **Task issues:** docs PR #78 · DK1 #79 · DK2 #80 (after #30, Ruby 3.3.x) · WEB0 native#62 · AWS0 #81 · INF1 #82 · DEP1 #83 · BK1 #84 · DS1 #85 · PRIV1 #86 · IOS1 native#63 · WEB1 native#64 · WEB2 native#65 · OPS1 #87; M4: IMP1 #88 · IMP2 #89 (server = budget-buddy-server, native = budget-buddy-native).
 **Prices:** checked 2026-12-05, us-east-1, on-demand, from AWS pricing pages and price trackers. Re-check before launch.
 
