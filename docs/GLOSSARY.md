@@ -127,8 +127,8 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | DS1 | Demo and cost safety | A global daily AI cap, closed sign-up, a demo reset that only touches the demo account, and locked hosts. |
 | PRIV1 | Privacy basics | A privacy note in the app and owner-run tasks to export or delete one user's data. |
 | IOS1 | iPhone production build | A signed build pointing at the live API, shared through TestFlight. |
-| WEB1 | Web sign-in | Kinde's React SDK on web behind the existing auth interface, chosen by `Platform.OS`. |
-| WEB2 | Web build on S3 + CloudFront | Deploys the Expo web build to S3 behind the same CloudFront distribution as the API. |
+| WEB1 | Web sign-in | Sign-in for the browser version, behind the existing auth interface (moved to M4, D-053). |
+| WEB2 | Web build on S3 + CloudFront | Deploys the Expo web build to S3 behind the same CloudFront distribution as the API (moved to M4, D-053). |
 | OPS1 | Go-live check and docs | The deployment runbook, as-built architecture and READMEs, and an end-to-end demo run on the live app. |
 
 ### Imports (M4)
