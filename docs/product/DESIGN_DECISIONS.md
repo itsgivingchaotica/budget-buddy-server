@@ -25,7 +25,8 @@ Running log of product and architecture decisions. Explicit decisions by the pro
 | `claude/MVP_SCOPE.md`                                                                                                                            | Approved scope with milestones (D-018)                                                                   | Claude Project + owner                        |
 | `claude/SPEC_LEFT_TO_SPEND.md`                                                                                                                   | Approved Home outlook spec                                                                               | Claude Project + owner                        |
 | `claude/SCREENS_ACTIVITY.md`, `claude/SCREENS_WELCOME.md`, `claude/SCREENS_PLAN.md`, `claude/SPEC_COACH_QA.md`, `claude/SPEC_ONBOARDING_PLAN.md` | Screen and feature specs (all approved)                                                                  | Claude Project + owner                        |
-| `claude/HANDOFF_CLAUDE_CODE_01.md` … `_06.md`                                                                                                    | Handoffs (#01, #04 completed; #05 in progress; #06 approved, Milestone 2); #02 and #03 superseded by #04 | Claude Project                                |
+| `claude/M3_SCOPE.md`                                                                                                                             | Approved M3 (deploy) scope: hosting, D-042–D-053 context, task order, cost, exit criteria                | Claude Project + owner                        |
+| `claude/HANDOFF_CLAUDE_CODE_01.md` … `_10.md`                                                                                                    | Handoffs: #01, #04–#07 and #09 completed; #10 in progress (M3: INF1, DEP1, BK1); #02 and #03 superseded by #04; #08 not kept in the repo | Claude Project                                |
 | Design canvas (https://claude.ai/artifact/DkfvXfySAgRetsnG4b9MFf)                                                                                | Brand page (D-020), "Welcome & account", "Home & onboarding", "Activity", "Coach" and "Plan" screens     | Claude Project + owner                        |
 | This log                                                                                                                                         | Decisions and open questions                                                                             | Claude Project + owner                        |
 
@@ -396,6 +397,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 - GitHub OIDC with two deploy roles (`bb-server-deploy`, and `bb-web-deploy`, moved to M4 by D-053), each trusted only for its repo's `production` environment; instance role `bb-server-instance` with least privilege.
 - Server flow: CI green on `main` → arm64 image → ECR (SHA tags) → SSM runs `deploy.sh`: backup, migrate once, up, `/up` check, roll back on failure. Proof: zero access keys in the credential report.
+- **Amended by D-054:** the deploy role runs only the custom SSM document `bb-deploy`, not `AWS-RunShellScript`.
 
 ---
 
@@ -498,6 +500,21 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Reviewers outside the team** need TestFlight's external testing, which goes through Apple's beta review first. That's part of IOS1.
 - **Exit criteria:** 1 becomes recording plus TestFlight. 3 covers the server repo only, because the client no longer deploys to AWS in M3.
 - **D-016 (skills to showcase):** S3 is still shown through the encrypted backups; the clickable web demo waits for M4.
+
+---
+
+## D-054 — Custom SSM deploy document
+
+**Status:** Approved (owner, 2026-12-09). Amends D-044 (deploys with GitHub OIDC and SSM). Built in INF1 (infrastructure as code, server #82); the image extraction is built in DEP1 (server deploy pipeline, #83).
+
+- **Why:** INF1's first draft let the deploy role send `AWS-RunShellScript`, which runs any command as root on the server. A bad or hijacked workflow on `main` could then do anything there.
+- **Decision:** the deploy role (`bb-server-deploy`) can send only one SSM document, `bb-deploy`, and only to the one server.
+  - **One parameter:** `sha`, which must match exactly 40 lowercase hex characters (`^[0-9a-f]{40}$`), so no spaces, `;` or `$(…)` can reach the shell.
+  - **What it runs:** the `deploy.sh` copied out of the image `bb-app:<sha>`, so each deploy runs the script reviewed and merged with that commit.
+- **Built so far (INF1):** the document, the parameter pattern and the role's permission. Its one step runs `/opt/bb/deploy/deploy.sh <sha>`. **DEP1 builds the extraction:** it adds `deploy.sh` to the image and changes the document's step to copy it out of `bb-app:<sha>` before running it (`UpdateMethod: NewVersion` keeps the document's name).
+- **Checks:** `infra/check_template.py` fails CI if the role can send any other document (including `AWS-RunShellScript`), if the pattern is loosened, or if the document gains a command. DEP1 updates the command check when it changes the step.
+- **Trade-off:** changing what a deploy does means changing `deploy.sh` (and, rarely, the document) through a reviewed PR, not only the workflow file.
+- **Rejected:** `AWS-RunShellScript` with the command built in the workflow (any shell command as root).
 
 ---
 

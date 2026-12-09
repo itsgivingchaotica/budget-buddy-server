@@ -1664,3 +1664,26 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 ### WEB0 (Expo web spike): client #62 — no-go (owner, 2026-12-08), D-053 (web demo deferred to M4)
 - **Found:** the web export builds and the main screens work in a browser with a stand-in for Kinde. Real sign-in crashes: Kinde's React Native SDK picks up the browser's own `sessionStorage`. Also broken: CSV import, "Archive bill", the welcome picture, wide screens. WEB1 estimated at 8–11 hours. Report: `docs/reports/WEB0-2026-12-08.md` in budget-buddy-native.
 - **Decided:** WEB1, WEB2 and Kinde 2.x (client #26) move to M4. INF1 loses the web bucket, the web deploy role and the static-files behaviour. Reviewers get a recording plus TestFlight external testing.
+
+### INF1 (infrastructure as code): #82 — stack live (2026-12-09), waiting for commit and PR (handoff #10)
+- **Files:** `infra/bb-prod.yaml` (23 resources, stack `bb-prod`, us-east-2), `infra/check_template.py` (security checks), `infra/PARAMETERS.md` (9 `/bb/prod/*` values and the owner's commands), `infra/README.md` (owner steps 1–6), CI job `infra` (cfn-lint 1.62.0 + the checks; no AWS credentials). INF1 section in `docs/INFRA_STUDY_NOTES.md`.
+- **Settled:** ECR = two repositories, `bb-app` and `bb-caddy` (D-052's open point). The D-051 secret reaches CloudFront as a `NoEcho` parameter, because `ssm-secure` references don't cover CloudFront headers. KMS rotation is on: free in year 1, then +$1/month, +$2/month from year 3. The managed `AllViewerExceptHostHeader` policy forwards Authorization and `CloudFront-Viewer-Address`, but not Host.
+- **Beyond the handoff's list:**
+  - Our own VPC, because the default VPC isn't guaranteed.
+  - The AMI ID is passed by hand, so an update can't replace the server and its database.
+  - Termination protection on the server; CPU credits `standard`; Retain on the key and the bucket.
+  - The server uploads backups with single PUTs, because multipart SSE-KMS needs `kms:Decrypt` (for DEP1).
+  - `BB_INSTANCE_ID` added to the GitHub variables.
+  - `ORIGIN_VERIFY_SECRET_PREVIOUS` exists only during a rotation.
+- **Custom SSM document, D-054 (owner, 2026-12-09):** the deploy role can run only `bb-deploy`, which runs `/opt/bb/deploy/deploy.sh <sha>`; the SHA must be exactly 40 lowercase hex characters. It replaces `AWS-RunShellScript`, which would let a workflow run any command as root. D-054: it will run the `deploy.sh` copied out of `bb-app:<sha>`; DEP1 builds that extraction and changes the document step.
+- **Checks:** cfn-lint clean. `check_template.py` passes. Mutation checks 26/26 caught (after the custom document; also: the SHA pattern loosened, an extra command, `AWS-RunShellScript` added back) (trust wildcard or StringLike, instance read, decrypt or bucket-wide put, 443 open, IMDS hop 2 or v1, unencrypted disk, public bucket, versioning or Bucket Key off, TLS deny inverted, mutable tags, Host forwarded, HTTP to the origin, secret echoed or output, SendCommand on `*` or any document, key pair, extra deploy action); an unchanged copy passes.
+- **Docs leftovers:**
+  - The glossary's duplicate "Last updated" line is removed, and the INF1 row is corrected (CloudFront and Elastic IP, no DNS).
+  - D-000's doc map now covers handoffs up to #10 and adds `M3_SCOPE.md`.
+  - `M3_SCOPE.md`: "budget alerts $10/$14" → "forecast alert skipped; the $20 spend limit emails at 50/75/90%" (AWS0 row and §5).
+- **Owner's deploy (2026-12-09):** change set (23 Adds) read, then executed: `CREATE_COMPLETE`, server Online in Session Manager. Cloudflare A record (`dig` returns the Elastic IP) and token (one zone, Zone Read + DNS Edit, IP-limited) done. All 9 parameters put (2026-12-09). GitHub `production` environment (main only, 5 variables). Credential report: `<root_account>` only, 0 access keys. Kinde: self sign-up off in Production (owner, 2026-12-09); development moves to its own environment in KINDE-ENV (separate Kinde development environment, #96), before DS1; D-055 when done.
+- **Dates for OPS1 (go-live check and docs):** the production Anthropic key (`bb-prod`) expires **2027-06-24**; the runbook needs a "replace the Anthropic key" step before then. The Cloudflare token has no expiry.
+- **For the Planner (later, not M3 scope):** Anthropic's console offers keyless sign-in from AWS ("Cloud or Kubernetes"). It would need `AnthropicClient` changes and AWS credentials inside the app container, which IMDS hop limit 1 blocks on purpose; kept the API key.
+- **Kinde (2026-12-09):** the business has only its Production environment ("not live"; the Live switch is only a label), and development has been using it too. Disabling self sign-up applies to a whole environment.
+- **Understanding check (2026-12-09):** passed on the second round (`:*` trust, `Host` forwarding, server replacement; the first answers for 1 and 3 were corrected with worked examples).
+- **AWS0 (#81):** closed (the owner confirmed MFA, the Anthropic spend limit and Apple's approval).

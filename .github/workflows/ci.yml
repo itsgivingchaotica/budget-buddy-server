@@ -63,3 +63,24 @@ jobs:
 
       - name: Build and smoke-test the production image
         run: bin/smoke-production-image
+
+  # INF1 (infrastructure as code): lint the CloudFormation template and check
+  # its security promises. Reads files only; no AWS credentials.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install cfn-lint
+        run: pip install cfn-lint==1.62.0
+
+      - name: Lint the template
+        run: cfn-lint --regions us-east-2 -- infra/bb-prod.yaml
+
+      - name: Check IAM, network and encryption rules
+        run: python infra/check_template.py infra/bb-prod.yaml
