@@ -1,0 +1,75 @@
+# DK2 (production image): the production services, sized for a 1 GiB server
+# (D-042). bin/smoke-production-image runs this file on the Mac and in CI. The
+# deploy pipeline (DEP1) builds on it. For development, use compose.yaml.
+#
+# Values come from an env file outside the repo (D-045).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    command: >-
+      postgres -c shared_buffers=64MB -c effective_cache_size=256MB
+      -c work_mem=4MB -c maintenance_work_mem=32MB -c max_connections=20
+    environment:
+      POSTGRES_USER: bb_server
+      POSTGRES_DB: bb_server_production
+      POSTGRES_PASSWORD: ${BB_SERVER_DATABASE_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "bb_server", "-d", "bb_server_production"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  web:
+    image: ${BB_IMAGE:?}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://bb_server:${BB_SERVER_DATABASE_PASSWORD:?}@db:5432/bb_server_production
+      WEB_CONCURRENCY: "1"
+      RAILS_MAX_THREADS: "3"
+      MIGRATE_ON_BOOT: ${MIGRATE_ON_BOOT:-false}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?}
+      APP_HOSTS: ${APP_HOSTS:?}
+      ORIGIN_VERIFY_SECRET: ${ORIGIN_VERIFY_SECRET:?}
+      ORIGIN_VERIFY_SECRET_PREVIOUS: ${ORIGIN_VERIFY_SECRET_PREVIOUS:-}
+      KINDE_ISSUER_URL: ${KINDE_ISSUER_URL:?}
+      KINDE_AUDIENCE: ${KINDE_AUDIENCE:?}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # From inside the container, so OriginGuard lets it through (D-051).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      ORIGIN_SITE: ${ORIGIN_SITE:?}
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates
+    depends_on:
+      - web
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy_data:

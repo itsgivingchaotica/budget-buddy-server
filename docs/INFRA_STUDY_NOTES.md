@@ -1,10 +1,10 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-05 (DK1)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-08 (DK2)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
-Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds, Compose services/volumes/health checks ✅, arm64 vs amd64; IAM users vs roles vs policies, least privilege, OIDC federation and trust policies, instance roles; ECR; SSM Run Command and Session Manager vs SSH; Parameter Store vs Secrets Manager; KMS envelope encryption and key policies; S3 versioning, lifecycle and Block Public Access; CloudFront origins, behaviours and OAC; EBS encryption; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift; cost controls.
+Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds ✅, Compose services/volumes/health checks ✅, arm64 vs amd64 ✅; IAM users vs roles vs policies, least privilege, OIDC federation and trust policies, instance roles; ECR; SSM Run Command and Session Manager vs SSH; Parameter Store vs Secrets Manager; KMS envelope encryption and key policies; S3 versioning, lifecycle and Block Public Access; CloudFront origins, behaviours and OAC; EBS encryption; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift; cost controls.
 
 ---
 
@@ -75,3 +75,75 @@ docker compose down -v                     # stops everything and deletes the de
 
 5. **How did you make local tests match CI?**
    The `test` service uses the same Postgres major version and the same environment variables as the GitHub Actions job (including `CI=true`, which enables eager loading), runs the same two commands, and uses code copied into the image without `.env`, just like CI's clean checkout. Tests sign Kinde tokens with a local key and use a fake Claude client, so no secrets or network are needed.
+
+---
+
+## DK2 — Production image (#80)
+
+### The concept in plain words
+
+- **Multi-stage build:** one Dockerfile with several `FROM` sections. An early stage has compilers and builds the gems; the final stage copies only the results. The tools never ship, so the image is smaller and gives an attacker less to work with.
+- **arm64 vs amd64:** two families of processor that run different machine code. Your Mac and AWS's Graviton servers are arm64; most other servers are amd64. An image has to be built for the chip it runs on.
+- **Reverse proxy:** a server that takes requests from the internet and passes them to the app. Ours are CloudFront (AWS's worldwide network) and then Caddy (on our server, handles HTTPS).
+- **Why the visitor's address gets lost:** each proxy opens its own connection, so the app sees the proxy's address. Proxies pass the original along in a header, but anyone can type a header, so the app must know who wrote it.
+- **Shared secret header:** CloudFront adds a long random value that only it and our server know. A request with that value came through our CloudFront.
+- **Smoke test:** start the real thing and check that the basics work, before going further.
+
+### How Budget Buddy uses it
+
+A request goes visitor → CloudFront (adds the secret and the visitor's address) → Caddy → `OriginGuard` → rate limit → Rails.
+
+| Request | Answer |
+|---|---|
+| Through our CloudFront, current or previous secret | Let in; the rate limit counts the visitor's own address |
+| Straight to our server, or through someone else's CloudFront | 403 |
+| `/up` from inside the app's own container | Let in (health check) |
+
+- **Migrations don't run at boot** (`MIGRATE_ON_BOOT` is off). The deploy takes a backup, migrates once, then starts the app. If the app migrated whenever it restarted, the database could change with no backup.
+- **The secret stays out of logs.** Caddy hides sign-in tokens by itself but not our custom header, so we drop all headers. It needs two filters, because errors go to a different log than normal requests.
+
+**Measured on the Mac (arm64, 2026-12-08), against a 1 GiB server:**
+
+| | App | Postgres | Caddy | Total |
+|---|---|---|---|---|
+| Idle | 221 MiB | 32 MiB | 12 MiB | **264 MiB** |
+| After the demo flow | 267 MiB | 33 MiB | 13 MiB | **313 MiB** |
+| After a 10,000-row import and 504 reads, 3 at a time | 404 MiB | 54 MiB | 16 MiB | **474 MiB** |
+
+The compressed image is 110.2 MB. The server's own system and Docker also need memory; that can only be measured on the real server.
+
+### The trade-off and its alternative
+
+- **Secret header (chosen) vs CloudFront's address list:** the secret proves the request came through *our* distribution, but has to be stored and rotated. The address list needs no secret, but goes out of date and covers every AWS customer's CloudFront.
+- **403 without the secret vs only ignoring the address:** refusing means nobody can go around CloudFront. The cost: if the secret is set wrongly, the whole site returns 403, which is why rotation accepts two values.
+- **Postgres on the same server vs RDS (Amazon's managed database):** cheaper and it fits in memory, but we run the backups ourselves (D-042).
+
+### Commands the owner ran
+
+Owner's run (2026-12-08): a request without the secret got 403 (`forbidden`), `/up` from inside the container got 200, and `bin/smoke-production-image` ended with "All checks passed". While it was running, the image's content size was 110 MB.
+
+```bash
+KEEP=1 bin/smoke-production-image
+docker image ls bb-server
+docker stats --no-stream
+curl -i -H "Host: origin.smoke.test" http://127.0.0.1:18080/up
+docker exec bb-smoke-web-1 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/up
+bin/smoke-production-image
+```
+
+### Interview questions (with short model answers)
+
+1. **What is a multi-stage build and why use one?**
+   The first stage has compilers and builds the gems; the final stage copies only what's needed to run. The image is smaller, deploys faster and has fewer tools an attacker could use.
+
+2. **Why build for arm64?**
+   Our server uses AWS's Graviton chip, which is arm64 and cheaper than similar Intel servers. CI builds and tests on an arm64 machine, so we test what we ship.
+
+3. **How do you rate-limit by visitor behind a CDN?**
+   The app only sees the proxy's address, so CloudFront passes the visitor's address in a header. We trust it only if the request also has a secret that our CloudFront adds; otherwise anyone could fake an address to dodge the limit.
+
+4. **How do you rotate that secret without downtime?**
+   The server accepts the current and the previous value. I add the new one on the server first, then switch CloudFront, then remove the old one. At every moment, what CloudFront sends is accepted.
+
+5. **Why not run migrations when the app starts?**
+   A restart could then change the database with no backup, and two copies starting together could both try. Our deploy backs up, migrates once, then starts the app.

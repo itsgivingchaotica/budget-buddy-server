@@ -52,3 +52,14 @@ jobs:
 
       - name: Run tests
         run: bin/rails test
+
+  # DK2 (production image): build it on the server's chip type (arm64) and
+  # check it with Postgres 17 and Caddy. Every value is made up for the run.
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and smoke-test the production image
+        run: bin/smoke-production-image
