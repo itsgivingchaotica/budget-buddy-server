@@ -7,7 +7,7 @@
 # (development and test included), so there's nothing to throw away.
 
 # Keep in step with .ruby-version and the Gemfile.
-ARG RUBY_VERSION=3.3.0
+ARG RUBY_VERSION=3.3.14
 FROM ruby:$RUBY_VERSION-slim
 
 WORKDIR /rails
