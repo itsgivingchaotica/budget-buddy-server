@@ -385,7 +385,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 **Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4. **Amended by D-050:** the public URL is CloudFront's default `https://dxxxx.cloudfront.net` address, not the owner's domain; the domain names the origin only. **D-052** sets that domain and how Caddy gets its certificate.
 
-- Web build from a private S3 bucket (Origin Access Control); `/api/*` and `/up` to the EC2 origin, uncached, forwarding `Authorization` and query strings. The iPhone app uses the same API URL.
+- ~~Web build from a private S3 bucket (Origin Access Control);~~ moved to M4 by D-053, so in M3 CloudFront fronts the API only. `/api/*` and `/up` to the EC2 origin, uncached, forwarding `Authorization` and query strings. The iPhone app uses the same API URL.
 - CloudFront → origin is HTTPS only (Caddy with Let's Encrypt); the security group accepts only CloudFront's prefix list; no SSH port; no CORS origins in production.
 
 ---
@@ -394,7 +394,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 **Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4.
 
-- GitHub OIDC with two deploy roles (`bb-server-deploy`, `bb-web-deploy`), each trusted only for its repo's `production` environment; instance role `bb-server-instance` with least privilege.
+- GitHub OIDC with two deploy roles (`bb-server-deploy`, and `bb-web-deploy`, moved to M4 by D-053), each trusted only for its repo's `production` environment; instance role `bb-server-instance` with least privilege.
 - Server flow: CI green on `main` → arm64 image → ECR (SHA tags) → SSM runs `deploy.sh`: backup, migrate once, up, `/up` check, roll back on failure. Proof: zero access keys in the credential report.
 
 ---
@@ -421,7 +421,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 **Status:** Approved (owner, 2026-12-05; Q-38). Scope: `M3_SCOPE.md` §4.
 
 - Self sign-up closed in Kinde production; the owner invites the 1–3 real users by hand. One shared demo account, reset nightly; its sign-in details are never committed.
-- `demo:reset` touches only `DEMO_USER_ID`, refuses non-demo users, and is tested to leave other users' rows unchanged. Web sign-in through Kinde's React SDK behind the existing auth interface (WEB1). Cost guard: `AI_GLOBAL_DAILY_TOKEN_CAP` plus an Anthropic monthly spend limit.
+- `demo:reset` touches only `DEMO_USER_ID`, refuses non-demo users, and is tested to leave other users' rows unchanged. Web sign-in (WEB1) moved to M4 (D-053). Cost guard: `AI_GLOBAL_DAILY_TOKEN_CAP` plus an Anthropic monthly spend limit.
 
 ---
 
@@ -479,12 +479,25 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Why:** the domain couldn't be registered through Route 53 (refused twice), so the owner registered `siobhan-ebert.dev` at Cloudflare. DK2 also found that Let's Encrypt's usual checks must reach the server from the internet, which the CloudFront-only firewall (D-043) blocks.
 - **Origin address:** the server gets an Elastic IP. The owner adds one A record by hand, `origin.budgetbuddy` → that IP (`origin.budgetbuddy.siobhan-ebert.dev`), **DNS only (grey cloud)**, so traffic doesn't pass through Cloudflare's proxy.
 - **Certificate:** Caddy proves control of the name through DNS: it adds a temporary TXT record at Cloudflare, which Let's Encrypt reads. No inbound port opens. This needs a custom Caddy build with `caddy-dns/cloudflare`.
-- **Token:** created by the owner, limited to `siobhan-ebert.dev` and to requests from the Elastic IP, with Zone → DNS → Edit. Stored as `/bb/prod/CLOUDFLARE_DNS_API_TOKEN` (D-045). No new AWS permission.
-  - **To confirm (owner):** the plugin's docs also require **Zone → Zone → Read**, on the same zone.
+- **Token:** created by the owner during INF1, once the Elastic IP exists. Two permissions, **Zone → Zone → Read** (find the zone) and **Zone → DNS → Edit** (add the temporary record), both for `siobhan-ebert.dev` only, with client IP filtering limited to the Elastic IP. Stored as `/bb/prod/CLOUDFLARE_DNS_API_TOKEN` (D-045). No new AWS permission.
   - The token can change any DNS record in the zone, not only the origin's; the IP limit is the safeguard. Caddy must reach Cloudflare from the Elastic IP, so the server's outgoing traffic stays IPv4.
 - **INF1 drops:** the Route 53 records and hosted zone, and the us-east-1 certificate attempt. **INF1 settles:** where the custom Caddy image is stored (D-044 planned one ECR repository, for the app).
 - **Cost:** about $0.50 a month less (no hosted zone).
 - **Rejected:** opening port 80 to everyone for Let's Encrypt's check.
+
+---
+
+## D-053 — Web demo deferred to M4
+
+**Status:** Approved (owner, 2026-12-08). From WEB0 (Expo web spike, budget-buddy-native#62); applies step 2 of the cut order in `M3_SCOPE.md` §7. Amends D-043, D-044 and D-047.
+
+- **Decision:** no browser demo in M3. Reviewers get the recorded walkthrough plus TestFlight with the demo account.
+- **What WEB0 found:** the screens work in a browser, but sign-in doesn't. WEB1 (web sign-in) is estimated at 8–11 hours against a limit of about a day, with WEB2 (hosting the web build) on top. Report: `docs/reports/WEB0-2026-12-08.md` in budget-buddy-native.
+- **Moved to M4:** WEB1, WEB2 and the Kinde SDK 2.x upgrade (budget-buddy-native#26). The current SDK works on iPhone, so IOS1 (iPhone production build) doesn't need the upgrade.
+- **INF1 (infrastructure as code) drops** the web bucket, the `bb-web-deploy` role and the default static-files behaviour. CloudFront stays, for the API only.
+- **Reviewers outside the team** need TestFlight's external testing, which goes through Apple's beta review first. That's part of IOS1.
+- **Exit criteria:** 1 becomes recording plus TestFlight. 3 covers the server repo only, because the client no longer deploys to AWS in M3.
+- **D-016 (skills to showcase):** S3 is still shown through the encrypted backups; the clickable web demo waits for M4.
 
 ---
 
