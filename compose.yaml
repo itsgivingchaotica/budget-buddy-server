@@ -1,0 +1,75 @@
+# DK1 (Docker Compose for local dev and CI parity).
+#
+#   docker compose up              # Postgres + the API on http://localhost:3000
+#   docker compose run --rm test   # the full test suite, as CI runs it
+#   docker compose down            # stop (add -v to delete the dev database too)
+#
+# Development data stays synthetic (PO-11). Nothing here calls Claude in tests.
+# The project is named after this folder (here: bb-server), so a clone in
+# another folder gets its own containers and its own database volume.
+
+services:
+  db:
+    image: postgres:17 # same major version as CI
+    environment:
+      POSTGRES_USER: postgres
+      # Like CI: no password inside this private network. The port is not
+      # published, so nothing outside Compose can reach the database.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data # survives `down`; removed by `down -v`
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    # Prepare the dev database (create, load the schema and seed on the first
+    # run; otherwise run pending migrations), then start the server. The pid
+    # file lives in the container so it never clashes with a server on the Mac.
+    command: >-
+      bash -c "rm -f /tmp/server.pid &&
+      bin/rails db:prepare &&
+      bin/rails server -b 0.0.0.0 -p 3000 -P /tmp/server.pid"
+    ports:
+      - "3000:3000" # all interfaces, so a phone on the same Wi-Fi can reach it
+    volumes:
+      - .:/rails # edit on the Mac, the server reloads
+    env_file:
+      - path: .env # KINDE_* and ANTHROPIC_* (names in .env.example)
+        required: false
+    environment:
+      RAILS_ENV: development
+      DATABASE_URL: postgres://postgres@db:5432/bb_server_mvp_development
+      # Keep bootsnap's Linux cache out of the Mac's tmp/ folder.
+      BOOTSNAP_CACHE_DIR: /tmp/bootsnap
+    depends_on:
+      db:
+        condition: service_healthy
+
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    # Only started by `docker compose run test`, never by `up`.
+    profiles: ["test"]
+    # CI parity: the code baked into the image (no .env: .dockerignore leaves
+    # it out, and no env_file), the same variables as .github/workflows/ci.yml,
+    # and the same two steps. Tests sign Kinde tokens with a local test key
+    # and use a fake Claude client; AnthropicClient refuses real calls in test.
+    # Rebuild after code changes: docker compose run --rm --build test
+    command: bash -c "bin/rails db:test:prepare && bin/rails test"
+    environment:
+      RAILS_ENV: test
+      CI: "true" # GitHub Actions sets this; it turns on eager loading in test
+      DATABASE_URL: postgres://postgres@db:5432/bb_server_test # its own database
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
