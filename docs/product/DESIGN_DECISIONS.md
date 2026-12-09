@@ -383,7 +383,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ## D-043 — One CloudFront distribution, same origin, HTTPS end to end
 
-**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4. **Amended by D-050:** the public URL is CloudFront's default `https://dxxxx.cloudfront.net` address, not the owner's domain; the domain names the origin only.
+**Status:** Approved (owner, 2026-12-05). Scope: `M3_SCOPE.md` §4. **Amended by D-050:** the public URL is CloudFront's default `https://dxxxx.cloudfront.net` address, not the owner's domain; the domain names the origin only. **D-052** sets that domain and how Caddy gets its certificate.
 
 - Web build from a private S3 bucket (Origin Access Control); `/api/*` and `/up` to the EC2 origin, uncached, forwarding `Authorization` and query strings. The iPhone app uses the same API URL.
 - CloudFront → origin is HTTPS only (Caddy with Let's Encrypt); the security group accepts only CloudFront's prefix list; no SSH port; no CORS origins in production.
@@ -449,7 +449,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 **Status:** Approved (owner, 2026-12-05; Q-46: yes). Scope: `M3_SCOPE.md` §4. Amends D-043's public URL.
 
 - The project is limited to us-east-2, so a custom-domain certificate (us-east-1) isn't available without activating advanced features, which would remove the spend limit. Decision: keep the new experience; the public URL is `https://dxxxx.cloudfront.net` for the iPhone app and the web demo.
-- The owner's domain names the origin (`origin.<domain>`, Caddy with Let's Encrypt), so CloudFront → server stays HTTPS. INF1 tries the us-east-1 certificate once; `app.<domain>` is added only if allowed.
+- The owner's domain names the origin (`origin.<domain>`, Caddy with Let's Encrypt), so CloudFront → server stays HTTPS. ~~INF1 tries the us-east-1 certificate once; `app.<domain>` is added only if allowed.~~ Dropped by D-052 (2026-12-08).
 
 ---
 
@@ -469,6 +469,22 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Never in logs:** the app removes the header before anything else runs and keeps only digests. Caddy's access and error logs drop all request headers and query strings. `bin/smoke-production-image` checks the real logs in CI.
 - **If the address can't be read:** the request is served, those visitors share one rate limit, and a warning without the value is logged. AWS documents no IPv6 example, so OPS1 checks a real IPv6 request.
 - **Rejected:** trusting CloudFront's published ranges (the list goes out of date, and it isn't specific to us).
+
+---
+
+## D-052 — Domain at Cloudflare; Caddy's certificate through DNS
+
+**Status:** Approved (owner, 2026-12-08). Amends D-050 (CloudFront's default address; domain for the origin) and completes D-043 (HTTPS end to end). Built in INF1 and DEP1.
+
+- **Why:** the domain couldn't be registered through Route 53 (refused twice), so the owner registered `siobhan-ebert.dev` at Cloudflare. DK2 also found that Let's Encrypt's usual checks must reach the server from the internet, which the CloudFront-only firewall (D-043) blocks.
+- **Origin address:** the server gets an Elastic IP. The owner adds one A record by hand, `origin.budgetbuddy` → that IP (`origin.budgetbuddy.siobhan-ebert.dev`), **DNS only (grey cloud)**, so traffic doesn't pass through Cloudflare's proxy.
+- **Certificate:** Caddy proves control of the name through DNS: it adds a temporary TXT record at Cloudflare, which Let's Encrypt reads. No inbound port opens. This needs a custom Caddy build with `caddy-dns/cloudflare`.
+- **Token:** created by the owner, limited to `siobhan-ebert.dev` and to requests from the Elastic IP, with Zone → DNS → Edit. Stored as `/bb/prod/CLOUDFLARE_DNS_API_TOKEN` (D-045). No new AWS permission.
+  - **To confirm (owner):** the plugin's docs also require **Zone → Zone → Read**, on the same zone.
+  - The token can change any DNS record in the zone, not only the origin's; the IP limit is the safeguard. Caddy must reach Cloudflare from the Elastic IP, so the server's outgoing traffic stays IPv4.
+- **INF1 drops:** the Route 53 records and hosted zone, and the us-east-1 certificate attempt. **INF1 settles:** where the custom Caddy image is stored (D-044 planned one ECR repository, for the app).
+- **Cost:** about $0.50 a month less (no hosted zone).
+- **Rejected:** opening port 80 to everyone for Let's Encrypt's check.
 
 ---
 
