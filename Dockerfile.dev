@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+#
+# DK1 (Docker Compose for local dev and CI parity): the development and test
+# image used by compose.yaml. The production image is `Dockerfile` (DK2).
+#
+# One stage on purpose: development needs the compilers and every gem group
+# (development and test included), so there's nothing to throw away.
+
+# Keep in step with .ruby-version and the Gemfile.
+ARG RUBY_VERSION=3.3.0
+FROM ruby:$RUBY_VERSION-slim
+
+WORKDIR /rails
+
+# Build tools for native gems (pg needs libpq-dev, psych needs libyaml-dev),
+# git for any git-sourced gems, and psql for poking at the database.
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y \
+      build-essential git libpq-dev libyaml-dev pkg-config postgresql-client && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
+
+# Gems first, code second: this layer is rebuilt only when the Gemfile or
+# Gemfile.lock changes, so editing code doesn't reinstall every gem.
+ENV BUNDLE_PATH=/usr/local/bundle
+COPY Gemfile Gemfile.lock ./
+RUN bundle install --jobs 4
+
+# The code, without .env, logs or tmp (see .dockerignore). The `test` service
+# runs this copy, exactly like CI's checkout; `web` mounts the working copy
+# over it instead.
+COPY . .
+
+EXPOSE 3000
+CMD ["bin/rails", "server", "-b", "0.0.0.0"]

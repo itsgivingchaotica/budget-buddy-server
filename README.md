@@ -130,24 +130,38 @@ As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Running it locally
 
-<!-- Verified 2026-12-01 in fresh clones on the dev Mac: bundle install, db:create db:schema:load db:seed, 716 server tests; npm ci, tsc:check (48), 166 client tests. Not yet tried on a second machine. -->
+<!-- Verified 2026-12-01 in fresh clones on the dev Mac: bundle install, db:create db:schema:load db:seed, 716 server tests; npm ci, tsc:check (48), 166 client tests. Compose path (DK1) verified 2026-12-05 in a clean clone on the dev Mac with no .env: `docker compose run --rm test`, 716 tests. Not yet tried on a second machine. -->
 
-You need Ruby 3.3.0, PostgreSQL (CI uses 17), Node 22, Xcode with an iOS Simulator or an iPhone, a [Kinde](https://kinde.com) application and an Anthropic API key. Development uses synthetic data only.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Ruby 3.3.0 and PostgreSQL 17 without Docker), Node 22, Xcode with an iOS Simulator or an iPhone, a [Kinde](https://kinde.com) application and an Anthropic API key. Development uses synthetic data only.
 
-**Server** (this repo):
+**Server** (this repo), with Docker Compose:
+
+```bash
+cp .env.example .env            # fill in the KINDE_* values and ANTHROPIC_API_KEY; .env is never committed
+docker compose up               # Postgres 17 + the API on port 3000; the first run creates and seeds the database
+docker compose run --rm test    # the full test suite, as CI runs it (its own database, no .env, no network, no AI)
+```
+
+`compose.yaml` has three services: `db` (Postgres 17 with a named volume and a health check), `web` (the development server, with this folder mounted so edits reload; reachable from a phone on the same Wi-Fi) and `test`. Run Rails commands in the running server with `docker compose exec web bin/rails …`. After changing code, rebuild the test image with `docker compose run --rm --build test`. `docker compose down` stops everything; `down -v` also deletes the development database.
+
+<details><summary>Without Docker</summary>
 
 ```bash
 bundle install
-cp .env.example .env   # fill in the KINDE_* values and ANTHROPIC_API_KEY; .env is never committed
+cp .env.example .env
 bin/rails db:create db:schema:load db:seed   # default categories and tags
 bin/rails server -b 0.0.0.0                  # -b 0.0.0.0 so a phone on the same Wi-Fi can reach it
+bin/rails test
 ```
+
+</details>
 
 Server variables (names only): `KINDE_ISSUER_URL`, `KINDE_AUDIENCE` (both required to boot), `KINDE_CLIENT_ID`, `KINDE_CLIENT_SECRET`, `KINDE_REDIRECT_URI`, `KINDE_SITE`, `ANTHROPIC_API_KEY`, optional `ANTHROPIC_CATEGORIZATION_MODEL` / `ANTHROPIC_ASSISTANT_MODEL` (default `claude-haiku-5-5`) and `AI_DAILY_TOKEN_CAP` (default 200,000 tokens per user per day).
 
 **Demo data** (development only, demo accounts only):
 
 ```bash
+# with Compose, prefix each with: docker compose exec web
 bin/rails "demo:generate[tmp/demo]"    # synthetic CSVs for three accounts
 bin/rails demo:seed USER_EMAIL=…       # import them through the real pipeline for your signed-in demo user
 bin/rails demo:reset USER_EMAIL=…      # a true first run: no accounts, imports, plan or answers
@@ -159,7 +173,7 @@ bin/rails demo:figures_audit USER_EMAIL=…   # Home, Plan and the coach agree o
 **Tests and evals:**
 
 ```bash
-bin/rails test                    # no network, no AI
+docker compose run --rm test      # no network, no AI (or bin/rails test without Docker)
 bin/rails eval:categorization     # real Claude calls, about $0.001
 bin/rails "eval:coach[3]"         # real Claude calls, a few cents (3 runs)
 bin/check-docs                    # docs status lines and links
