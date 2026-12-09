@@ -1,10 +1,10 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-08 (DK2)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-08 (INF1)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
-Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds ✅, Compose services/volumes/health checks ✅, arm64 vs amd64 ✅; IAM users vs roles vs policies, least privilege, OIDC federation and trust policies, instance roles; ECR; SSM Run Command and Session Manager vs SSH; Parameter Store vs Secrets Manager; KMS envelope encryption and key policies; S3 versioning, lifecycle and Block Public Access; CloudFront origins, behaviours and OAC; EBS encryption; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift; cost controls.
+Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds ✅, Compose services/volumes/health checks ✅, arm64 vs amd64 ✅; IAM users vs roles vs policies ✅, least privilege ✅, OIDC federation and trust policies ✅, instance roles ✅; ECR ✅; SSM Run Command and Session Manager vs SSH; Parameter Store vs Secrets Manager ✅; KMS envelope encryption and key policies ✅; S3 versioning, lifecycle and Block Public Access ✅; CloudFront origins and behaviours ✅ (OAC moves to M4 with WEB2, D-053); EBS encryption ✅; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift ✅; cost controls.
 
 ---
 
@@ -147,3 +147,100 @@ bin/smoke-production-image
 
 5. **Why not run migrations when the app starts?**
    A restart could then change the database with no backup, and two copies starting together could both try. Our deploy backs up, migrates once, then starts the app.
+
+---
+
+## INF1 — Infrastructure as code (#82)
+
+### The concept in plain words
+
+- **Infrastructure as code (CloudFormation):** instead of clicking in the console, one YAML file (`infra/bb-prod.yaml`) describes every AWS resource. AWS reads it and creates, changes or deletes resources until reality matches the file. The set of resources is a **stack**.
+- **Change set:** a preview of what a deploy would do (add, modify, *replace*) before anything happens. Like `git diff` before a commit. **Drift** is when someone changes a resource by hand so it no longer matches the template; CloudFormation can detect it.
+- **IAM user vs role vs policy:** a *user* is a permanent identity with long-lived keys (we have none). A *role* is an identity anyone allowed can step into for a short time and get temporary credentials. A *policy* is the JSON list of what's allowed. A role has two kinds: the **trust policy** (who may step in) and **permission policies** (what they may do once in).
+- **Least privilege:** each identity gets exactly the actions it needs on exactly the resources it needs, nothing "just in case".
+- **OIDC federation:** GitHub signs a short-lived token saying "this job is repo X, environment production". AWS checks GitHub's signature and our trust policy, then hands back credentials that last at most an hour. No key is ever stored in GitHub.
+- **Instance role:** a role the server itself steps into. The AWS CLI on the server gets temporary credentials from the **instance metadata service (IMDS)** at a local address, refreshed automatically.
+- **KMS and envelope encryption:** KMS holds a master key that never leaves AWS. To encrypt a file, S3 asks KMS for a fresh *data key*, encrypts the file with it, and stores the data key encrypted by the master key next to the file. Decrypting needs KMS to unwrap that data key, so whoever controls `kms:Decrypt` controls reading. The **key policy** is the key's own access list; even an admin can't use a key its policy doesn't allow.
+- **S3 versioning, lifecycle, Block Public Access:** versioning keeps old copies when an object is overwritten or deleted; lifecycle rules delete old objects on a schedule; Block Public Access is a switch that overrides any setting that would make the bucket public.
+- **CloudFront origin and behaviour:** the *origin* is where CloudFront fetches from (our server). A *behaviour* says how: which methods, whether to cache, which headers to pass on (the **origin request policy**).
+- **Parameter Store vs Secrets Manager:** both store secrets encrypted. Parameter Store's standard tier is free; Secrets Manager costs $0.40 per secret per month and adds automatic rotation for things like database passwords.
+- **EBS encryption:** the server's disk is encrypted with an AWS-managed key, at no cost. A copied snapshot is useless without the key.
+
+### How Budget Buddy uses it
+
+| Resource | Why, in one line |
+|---|---|
+| VPC, one public subnet, internet gateway | Our own small network, so nothing depends on a default VPC |
+| Security group | Inbound: only 443, only from CloudFront's address list; no SSH, no port 80 |
+| EC2 t4g.micro + Elastic IP | The one server; a fixed address for the Cloudflare A record and the token's IP filter |
+| `bb-server-instance` role | Pull images, read `/bb/prod/*`, **write** backups, never read, delete or decrypt them |
+| `bb-server-deploy` role + GitHub OIDC | Only `main`'s production jobs: push images, run the deploy on this one server |
+| SSM document `bb-deploy` | The one command the deploy role can run: `deploy.sh <sha>`, SHA checked as 40 hex characters |
+| ECR `bb-app`, `bb-caddy` | Images tagged by commit, tags can't be overwritten, last 5 kept for rollback |
+| KMS key + backup bucket | Backups encrypted with our own key; only the owner can decrypt |
+| CloudFront | The public HTTPS address; no caching; adds the D-051 secret header |
+
+**Choices worth explaining:**
+
+- **The instance can't read its own backups.** If an attacker gets onto the server, they can't download or delete the history of backups. The cost: restoring needs the owner (BK1's drill).
+- **IMDSv2 with hop limit 1.** Every network hop lowers a packet's limit by 1. A container sits one hop further from the metadata service than the host, so with a limit of 1 its requests die on the way. Only host scripts get AWS credentials; a bug in the app can't steal them.
+- **Host not forwarded.** CloudFront then sends `Host: origin.budgetbuddy.siobhan-ebert.dev`, the name on Caddy's certificate. If it forwarded the visitor's `dxxxx.cloudfront.net`, Caddy would have no certificate for that name and the TLS handshake would fail.
+- **The D-051 secret as a `NoEcho` parameter.** CloudFormation can only pull `SecureString` values for a short list of properties (database passwords and the like), and CloudFront headers aren't on it. So the owner passes the secret at deploy time. CloudFormation masks it, but **anyone with CloudFront read access can see it** in the distribution's settings. Fine for a one-person account; with a team, use a separate role for CloudFront reads.
+- **The AMI is passed by hand.** The template could read "latest Amazon Linux" on every update, but a new image means a *new server*, and our database lives on the server's disk. So the image only changes when the owner chooses.
+- **Retain on the key and the bucket.** Deleting the stack keeps both: deleting the key would make every backup unreadable forever.
+- **CPU credits "standard".** A t4g earns CPU credits when idle and spends them in bursts. "Unlimited" (the default) bills extra when they run out; "standard" slows down instead. A small app shouldn't run out, and a surprise bill is worse than a slow minute.
+- **A custom SSM document instead of `AWS-RunShellScript`.** AWS's ready-made document runs *any* shell command as root, so a bad workflow change on `main` could do anything on the server. Ours takes one parameter, a commit SHA that must match exactly 40 hex characters, so no `;` or `$(…)` can sneak into the shell, and it runs one script. The cost: changing what a deploy does means changing `deploy.sh` (or the document), not just the workflow.
+- **Single-PUT uploads.** Big uploads are normally split into parts, and finishing a split upload with SSE-KMS needs `kms:Decrypt`, which the server deliberately lacks. `bin/backup` (DEP1) uses one `put-object` call (fine up to 5 GB).
+
+### The trade-off and its alternative
+
+- **CloudFormation (chosen) vs Terraform:** CloudFormation is built into AWS, keeps its state for us and needs no extra tool. Terraform works across providers and its plans are often easier to read, but we'd have to store its state file somewhere safe. With one cloud and one stack, CloudFormation is simpler (Q-40).
+- **Parameter Store (chosen) vs Secrets Manager:** free vs $0.40 per secret per month (about $4 for ours), and we don't need automatic rotation yet.
+- **KMS key rotation on:** a new key version every year, transparent to us (old backups still decrypt). It's free in the first year, then $1/month extra after the first rotation and $2/month extra from the second, where the charge stops growing. Turning it off saves that money but leaves one key version protecting every backup forever.
+- **One server with its disk vs RDS:** see D-042. Cheaper, and the price is that we own the backups.
+
+### Commands the owner ran
+
+Owner's run (2026-12-09), all from `bb-server/` with `AWS_REGION=us-east-2`:
+
+- **Preview, then build:** the change set showed 23 `Add` rows and nothing else. `CREATE_COMPLETE` in about 10 minutes, with CloudFront last. The server showed `Online` in Session Manager, which proves the instance role and SSM work without SSH.
+- **Cloudflare:** the A record `origin.budgetbuddy` → Elastic IP, grey cloud. `dig` returned the Elastic IP. The token is limited to one zone, Zone Read + DNS Edit, and only usable from the Elastic IP.
+- **Parameter Store:** 9 `SecureString` values. Secrets were generated straight into AWS or pasted at hidden prompts, so they were never echoed or kept in shell history.
+- **GitHub:** `production` environment, deployments from `main` only, 5 variables.
+- **Credential report:** one row, `<root_account>`, with no active access keys.
+- **Lessons:**
+  - A trailing full stop copied with a command made the Region `us-east-2.`, so commands now always sit in their own blocks.
+  - AWS opens long output in a pager (`:` at the bottom; press `q`). `AWS_PAGER=""` turns it off.
+
+```bash
+aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 --query Parameter.Value --output text
+aws ec2 describe-managed-prefix-lists --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing --query 'PrefixLists[0].PrefixListId' --output text
+aws iam get-role --role-name AccountFullAccessRole --query Role.Arn --output text
+aws ssm put-parameter --name /bb/prod/ORIGIN_VERIFY_SECRET --type SecureString --value "$(openssl rand -hex 32)"
+aws cloudformation deploy --stack-name bb-prod --template-file infra/bb-prod.yaml --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --tags Project=bb-prod --parameter-overrides AmiId="$AMI" CloudFrontPrefixListId="$PL" OwnerPrincipalArn="$OWNER" OriginVerifySecret="$OV"
+aws cloudformation describe-change-set --change-set-name "$CS" --query 'Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType]' --output table
+aws cloudformation execute-change-set --change-set-name "$CS"
+aws cloudformation describe-stacks --stack-name bb-prod --query 'Stacks[0].StackStatus' --output text
+aws ssm describe-instance-information --query 'InstanceInformationList[].[InstanceId,PingStatus,PlatformName]' --output table
+dig +short origin.budgetbuddy.siobhan-ebert.dev
+aws ssm get-parameters-by-path --path /bb/prod --query 'Parameters[].Name' --output table
+gh variable list --env production -R itsgivingchaotica/budget-buddy-server
+aws iam get-credential-report --query Content --output text | base64 --decode | cut -d, -f1,9,14
+```
+
+### Interview questions (with short model answers)
+
+1. **How does GitHub Actions deploy to your AWS account without any stored keys?**
+   Through OIDC federation. GitHub gives each job a signed token naming the repository and environment. Our role's trust policy only accepts tokens whose subject is exactly our repository's production environment and whose audience is STS. AWS swaps that token for credentials that last up to an hour.
+
+2. **What's the difference between a role's trust policy and its permission policy?**
+   The trust policy says *who* may assume the role (here GitHub's production jobs, or the EC2 service). The permission policy says *what* the role can do once assumed (push to two ECR repositories, run one command on one server).
+
+3. **Your server writes backups. Why can't it read them?**
+   Least privilege, applied to an attacker on the server. The instance role has only `s3:PutObject` on two prefixes and `kms:GenerateDataKey`, but no `GetObject`, `DeleteObject` or `kms:Decrypt`. So a compromised server can't steal the backup history or wipe it. Only the owner's role can decrypt, which is why the restore drill runs with the owner's permissions.
+
+4. **What is envelope encryption?**
+   Each object is encrypted with its own data key, and the data key is encrypted by a master key in KMS that never leaves AWS. To read the object, you need KMS to unwrap the data key, so access is controlled by the key policy. A Bucket Key lets S3 reuse one data key for the bucket for a while, which cuts KMS requests and cost.
+
+5. **Why preview a change set instead of deploying straight away?**
+   Some changes *replace* a resource rather than edit it. For our server, replacement means a new disk without the database. The change set shows "Replacement: True" before anything happens, so I can stop, take a backup or change the plan.

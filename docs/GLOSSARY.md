@@ -1,11 +1,10 @@
 # Budget Buddy — Glossary of IDs and terms
 
-**Status:** Living document (maintained by the Planner and Claude Code) · **Last updated:** 2026-11-27 (project-build-workflow ID families added)
+**Status:** Living document (maintained by the Planner and Claude Code) · **Last updated:** 2026-12-08 (INF1 row corrected)
 
 One sentence per ID, so docs and messages can be read without cross-referencing.
 **House rule (2026-11-24):** whenever an ID appears in a doc or message, write its plain name next to it the first time, e.g. "DM-1 (new category list)".
 **Repo copy:** `bb-server/docs/GLOSSARY.md` (all docs live in the server repo since 2026-11-26). Status marks: ✅ committed · 🟡 built, not committed.
-**Last updated:** 2026-11-25 evening (C2 passed the phone test; spec links added).
 
 ---
 
@@ -121,7 +120,8 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | DK2 | Production image | The arm64 production Docker image and its production config, smoke-tested in CI. |
 | WEB0 | Expo web spike | A read-only test of the app's web export that lists what breaks and estimates WEB1, with a go/no-go. |
 | AWS0 | New AWS account baseline | The owner opens the AWS account and sets spend limits, MFA, budget alerts, the domain and Apple enrolment. |
-| INF1 | Infrastructure as code | One CloudFormation template for the roles, ECR, S3 buckets, KMS key, EC2 server, DNS and parameter names. |
+| INF1 | Infrastructure as code | One CloudFormation template (`infra/bb-prod.yaml`) for the deploy and instance roles, ECR, the backup bucket, KMS key, EC2 server with an Elastic IP, and CloudFront for the API. No DNS (Cloudflare, D-052) and no Parameter Store values (the owner sets them from `infra/PARAMETERS.md`). |
+| KINDE-ENV | Separate Kinde development environment | Development gets its own Kinde environment and API audience (`https://api-dev.budgetbuddy.app`), so development accounts can't sign in to production; server #96, recorded as D-055 when done. |
 | DEP1 | Server deploy pipeline | A merge to `main` builds, backs up, migrates, starts and health-checks the server, rolling back on failure. |
 | BK1 | Encrypted backups and restore drill | Nightly and pre-deploy encrypted database dumps, plus a restore drill run on the server. |
 | DS1 | Demo and cost safety | A global daily AI cap, closed sign-up, a demo reset that only touches the demo account, and locked hosts. |

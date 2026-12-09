@@ -1,0 +1,575 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# INF1 (infrastructure as code): every AWS resource Budget Buddy's production
+# server needs, in one stack. Stack name bb-prod, Region us-east-2 (D-050).
+# The owner deploys it (D-049); the steps are in infra/README.md.
+#
+# Not in this template, on purpose:
+# - Parameter Store values: CloudFormation can't create SecureString
+#   parameters. infra/PARAMETERS.md lists them with the owner's commands.
+# - DNS and the origin's certificate: at Cloudflare and in Caddy (D-052).
+# - Web hosting: moved to M4 (D-053).
+Description: >-
+  Budget Buddy production (INF1): one EC2 server behind CloudFront, ECR, an
+  encrypted backup bucket, and keyless deploy and instance roles.
+
+Parameters:
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      Amazon Linux 2023 arm64 image ID, looked up from the public SSM parameter
+      /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 when
+      the stack is first created. Passed by hand so a stack update never swaps
+      the image (and with it the server and its database) by surprise.
+  CloudFrontPrefixListId:
+    Type: String
+    AllowedPattern: "^pl-[0-9a-f]{8,17}$"
+    Description: >-
+      ID of the managed prefix list com.amazonaws.global.cloudfront.origin-facing
+      in this Region (looked up by the owner; the IDs differ per Region).
+  OwnerPrincipalArn:
+    Type: String
+    AllowedPattern: "^arn:aws:iam::[0-9]{12}:(role|user)/.+$"
+    Description: >-
+      IAM role (or user) ARN the owner signs in as. Only this principal can
+      decrypt backups (restore drill, D-046).
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    AllowedPattern: "^[A-Za-z0-9]+$"
+    ConstraintDescription: at least 32 letters or digits (openssl rand -hex 32)
+    Description: >-
+      D-051 secret CloudFront sends as X-Origin-Verify. The same value as
+      /bb/prod/ORIGIN_VERIFY_SECRET. Not shown by CloudFormation, but readable
+      in the distribution's config by anyone with CloudFront read access.
+  OriginDomainName:
+    Type: String
+    Default: origin.budgetbuddy.siobhan-ebert.dev
+    Description: The server's own name (A record at Cloudflare, DNS only; D-052).
+  GitHubRepository:
+    Type: String
+    Default: itsgivingchaotica/budget-buddy-server
+    Description: The only repository whose production environment may deploy.
+
+Resources:
+  # ---------------------------------------------------------------- network
+  # Our own small network, so nothing depends on a default VPC existing.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: bb-prod }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: bb-prod }]
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      # A temporary public address so first-boot setup can reach the internet
+      # before the Elastic IP is attached; AWS releases it when the EIP arrives.
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: bb-prod-public }]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: bb-prod-public }]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  # Inbound: HTTPS from CloudFront's origin-facing addresses only (D-043).
+  # No port 22 (Session Manager replaces SSH) and no port 80 (the certificate
+  # comes through DNS, D-052). Outbound stays open: Anthropic, Kinde,
+  # Cloudflare's API, ECR, SSM and the OS package mirrors.
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: bb-prod server - HTTPS from CloudFront only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - Description: HTTPS from CloudFront (managed prefix list, weight 55 of 60)
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+      SecurityGroupEgress:
+        - Description: All outbound (IPv4 only; the Cloudflare token is IP-limited)
+          IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+      Tags: [{ Key: Name, Value: bb-prod-server }]
+
+  # ---------------------------------------------------------------- KMS key
+  # Customer-managed key for backups (D-046). Nobody but the owner can decrypt.
+  # The account can administer the key (so it can never be locked out), but
+  # the admin list deliberately leaves out Encrypt, Decrypt and GenerateDataKey.
+  BackupKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: bb-prod backups (pg_dump) - SSE-KMS for the backup bucket
+      # Automatic yearly rotation: free for the first year, then +$1/month
+      # after the first rotation and +$2/month from the second (capped there).
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministersTheKey
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action:
+              - kms:Create*
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Put*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+              - kms:RotateKeyOnDemand
+            Resource: "*"
+          - Sid: InstanceEncryptsNewBackupsOnly
+            Effect: Allow
+            Principal: { AWS: !GetAtt InstanceRole.Arn }
+            Action: kms:GenerateDataKey
+            Resource: "*"
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub "s3.${AWS::Region}.amazonaws.com"
+          - Sid: OwnerDecryptsBackups
+            Effect: Allow
+            Principal: { AWS: !Ref OwnerPrincipalArn }
+            Action:
+              - kms:Decrypt
+              - kms:DescribeKey
+            Resource: "*"
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub "s3.${AWS::Region}.amazonaws.com"
+
+  BackupKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/bb-prod-backups
+      TargetKeyId: !Ref BackupKey
+
+  # ---------------------------------------------------------------- backups
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "bb-prod-backups-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt BackupKey.Arn
+            # One data key per bucket instead of per object: far fewer KMS calls.
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-dumps
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: remove-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyNonTls
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt BackupBucket.Arn
+              - !Sub "${BackupBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- ECR
+  # Two repositories (settles D-052's open point): the app, and the custom
+  # Caddy build with caddy-dns/cloudflare. Tags are commit SHAs and can't be
+  # overwritten; the last 5 images of each stay, for rollback.
+  AppRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: bb-app
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Keep the last 5 images",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},
+            "action":{"type":"expire"}}]}
+
+  CaddyRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: bb-caddy
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Keep the last 5 images",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},
+            "action":{"type":"expire"}}]}
+
+  # ---------------------------------------------------------------- IAM
+  # Instance role (D-044). Used by host scripts only: IMDSv2 with hop limit 1
+  # keeps containers from reaching these credentials.
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: bb-server-instance
+      Description: bb-prod server - pull images, read /bb/prod/*, write-only backups
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Session Manager and Run Command (replaces SSH).
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: bb-server-instance
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*" # this action has no resource-level permissions
+              - Sid: EcrPull
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  - !GetAtt AppRepository.Arn
+                  - !GetAtt CaddyRepository.Arn
+              # SecureStrings use the AWS-managed aws/ssm key, whose key policy
+              # already lets account principals decrypt through SSM: no
+              # kms:Decrypt is needed here.
+              - Sid: ReadProductionParameters
+                Effect: Allow
+                Action:
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameters
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bb/prod"
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bb/prod/*"
+
+  # Backups, separate from the policy above because the key's policy names
+  # this role: inline there, the role and the key would each wait for the other.
+  InstanceBackupPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref InstanceRole
+      PolicyName: bb-server-instance-backups
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Write new backups only: no Get, Delete or List. Uploads must be
+          # single PUTs (aws s3api put-object): multipart uploads with SSE-KMS
+          # need kms:Decrypt, which this role doesn't have.
+          - Sid: WriteBackupsOnly
+            Effect: Allow
+            Action: s3:PutObject
+            Resource:
+              - !Sub "${BackupBucket.Arn}/daily/*"
+              - !Sub "${BackupBucket.Arn}/predeploy/*"
+          - Sid: EncryptBackupsOnly # GenerateDataKey, never Decrypt
+            Effect: Allow
+            Action: kms:GenerateDataKey
+            Resource: !GetAtt BackupKey.Arn
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: bb-server-instance
+      Roles: [!Ref InstanceRole]
+
+  # GitHub Actions signs in with a short-lived OIDC token: no stored keys.
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: bb-server-deploy
+      Description: GitHub Actions (production environment of the server repo) - push images, run the deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubOidcProvider }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Only jobs in this repo's "production" environment, which only
+                # main can deploy to. No wildcards.
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:environment:production"
+      Policies:
+        - PolicyName: bb-server-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*" # this action has no resource-level permissions
+              - Sid: EcrPush
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                Resource:
+                  - !GetAtt AppRepository.Arn
+                  - !GetAtt CaddyRepository.Arn
+              # SendCommand is allowed only when both the document and the
+              # target match: our bb-deploy document on this one instance.
+              # Not AWS-RunShellScript, which would let a workflow run any
+              # command as root on the server (owner's choice, 2026-12-09).
+              - Sid: RunDeployOnTheServer
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}"
+                  - !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}"
+              - Sid: ReadDeployResult
+                Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*" # this action has no resource-level permissions
+
+  # D-054: the only command the deploy role can run: deploy.sh with one commit
+  # SHA. The pattern allows exactly 40 lowercase hex characters, so nothing
+  # else (spaces, ";", "$(...)") can reach the shell. DEP1 adds deploy.sh to
+  # the bb-app image and changes this step to copy it out of bb-app:<sha>
+  # before running it.
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: bb-deploy
+      DocumentType: Command
+      UpdateMethod: NewVersion # edits keep the name (a new version, not a new document)
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy one commit of Budget Buddy (deploy.sh <sha>)
+        parameters:
+          sha:
+            type: String
+            description: Full commit SHA of the images to deploy
+            allowedPattern: "^[0-9a-f]{40}$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "900"
+              runCommand:
+                - /opt/bb/deploy/deploy.sh {{ sha }}
+
+  # ---------------------------------------------------------------- server
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t4g.micro
+      # "standard": CPU slows to the baseline when credits run out, instead
+      # of billing extra (the default "unlimited" can add charges).
+      CreditSpecification: { CPUCredits: standard }
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref ServerSecurityGroup]
+      # No KeyName: no SSH key exists. Session Manager only.
+      DisableApiTermination: true # holds the database: no accidental terminate
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required # IMDSv2 only
+        HttpPutResponseHopLimit: 1 # containers (one hop further) can't reach it
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true # AWS-managed EBS key, no extra cost (D-046)
+            DeleteOnTermination: true
+      Tags:
+        - { Key: Name, Value: bb-prod-server }
+      # First boot only: 1 GB swap, Docker, and the Compose plugin (pinned and
+      # checksum-verified). SSM Agent and the AWS CLI come with the image.
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euxo pipefail
+
+          if [ ! -f /swapfile ]; then
+            dd if=/dev/zero of=/swapfile bs=1M count=1024
+            chmod 600 /swapfile
+            mkswap /swapfile
+            swapon /swapfile
+            echo '/swapfile none swap defaults 0 0' >> /etc/fstab
+          fi
+          echo 'vm.swappiness=10' > /etc/sysctl.d/90-bb-swap.conf
+          sysctl --system
+
+          for attempt in 1 2 3 4 5; do
+            dnf install -y docker && break
+            sleep 15
+          done
+          systemctl enable --now docker
+
+          COMPOSE_VERSION=v5.8.1
+          COMPOSE_SHA256=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -fsSL --retry 5 -o /tmp/docker-compose \
+            "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64"
+          echo "${COMPOSE_SHA256}  /tmp/docker-compose" | sha256sum -c -
+          install -m 0755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+          rm -f /tmp/docker-compose
+          docker compose version
+
+          install -d -m 0700 -o root -g root /opt/bb
+
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+      Tags: [{ Key: Name, Value: bb-prod-origin }]
+
+  # ---------------------------------------------------------------- CloudFront
+  # API only (D-053), nothing cached, HTTPS on both legs (D-043).
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: bb-prod API
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        # Default *.cloudfront.net certificate (D-050). With it, CloudFront
+        # picks the viewer TLS policy; TLS 1.2+ is set on the origin leg.
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        # No access logs (cost).
+        Origins:
+          - Id: api-origin
+            DomainName: !Ref OriginDomainName
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              HTTPSPort: 443
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              # D-051. CloudFront overwrites any copy a visitor sends.
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Ref OriginVerifySecret
+        DefaultCacheBehavior:
+          TargetOriginId: api-origin
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: false
+          # Managed "CachingDisabled".
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          # Managed "AllViewerExceptHostHeader": every viewer header (including
+          # Authorization) and query string, plus CloudFront's viewer-location
+          # headers (CloudFront-Viewer-Address), but NOT Host. CloudFront then
+          # sends Host = the origin's name, which Caddy's certificate matches.
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+
+Outputs:
+  ElasticIp:
+    Description: The server's address (Cloudflare A record and token IP filter)
+    Value: !Ref ElasticIp
+  DistributionDomainName:
+    Description: Public API address (https://<this>/up)
+    Value: !GetAtt Distribution.DomainName
+  InstanceId:
+    Description: The server (Session Manager, SSM Run Command)
+    Value: !Ref Server
+  AppRepositoryUri:
+    Description: ECR repository for the app image
+    Value: !GetAtt AppRepository.RepositoryUri
+  CaddyRepositoryUri:
+    Description: ECR repository for the custom Caddy image
+    Value: !GetAtt CaddyRepository.RepositoryUri
+  BackupBucketName:
+    Description: Encrypted backup bucket (write-only for the server)
+    Value: !Ref BackupBucket
+  BackupKeyArn:
+    Description: Customer-managed KMS key for backups
+    Value: !GetAtt BackupKey.Arn
+  DeployRoleArn:
+    Description: Role GitHub Actions assumes through OIDC
+    Value: !GetAtt DeployRole.Arn
