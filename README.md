@@ -132,7 +132,7 @@ As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 <!-- Verified 2026-12-01 in fresh clones on the dev Mac: bundle install, db:create db:schema:load db:seed, 716 server tests; npm ci, tsc:check (48), 166 client tests. Compose path (DK1) verified 2026-12-05 in a clean clone on the dev Mac with no .env: `docker compose run --rm test`, 716 tests. Not yet tried on a second machine. -->
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Ruby 3.3.0 and PostgreSQL 17 without Docker), Node 22, Xcode with an iOS Simulator or an iPhone, a [Kinde](https://kinde.com) application and an Anthropic API key. Development uses synthetic data only.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Ruby 3.3.14 and PostgreSQL 17 without Docker), Node 22, Xcode with an iOS Simulator or an iPhone, a [Kinde](https://kinde.com) application and an Anthropic API key. Development uses synthetic data only.
 
 **Server** (this repo), with Docker Compose:
 

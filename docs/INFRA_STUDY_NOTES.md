@@ -37,7 +37,7 @@ The production image (`Dockerfile`) stays separate and is DK2's job.
 
 ### The trade-off and its alternative
 
-- **Chosen:** containers for Postgres and the test suite, alongside the Mac setup (both still work). New contributors and reviewers need only Docker, not Ruby 3.3.0 and Postgres 17 installed the right way, and "works on my machine" turns into "works in the same container CI uses". **Cost:** about 1 GB of disk for images, a slower first build (about 2 minutes), and file access through a bind mount is a little slower on macOS than native.
+- **Chosen:** containers for Postgres and the test suite, alongside the Mac setup (both still work). New contributors and reviewers need only Docker, not the exact Ruby version and Postgres 17 installed the right way, and "works on my machine" turns into "works in the same container CI uses". **Cost:** about 1 GB of disk for images, a slower first build (about 2 minutes), and file access through a bind mount is a little slower on macOS than native.
 - **Alternative 1, native only (what we had):** fastest edit-and-run loop, but setup differs per machine (the README needed a version-pinning note), and CI's environment was never reproduced locally.
 - **Alternative 2, a dev container (VS Code Dev Containers / Codespaces):** the editor runs inside the container too. More setup and tied to an editor; Compose is enough for one server and one database.
 - **Separate `Dockerfile.dev` vs one Dockerfile with a dev stage:** a separate file keeps DK1 from touching the production image; DK2 can revisit it once the production image exists.
@@ -45,7 +45,7 @@ The production image (`Dockerfile`) stays separate and is DK2's job.
 
 ### Commands the owner ran
 
-Owner's run (reported 2026-12-08, working copy): `docker compose run --rm test` passed all 716 tests; `docker compose up -d` started 2/2 containers; `docker compose ps` showed `db` healthy and `web` up on port 3000. Still to confirm: the `curl` to `/up`, and the test run in a clean clone. The block below is the full list, including optional extras.
+Owner's run (reported 2026-12-08, working copy): `docker compose run --rm test` passed all 716 tests; `docker compose up -d` started 2/2 containers; `docker compose ps` showed `db` healthy and `web` up on port 3000. `curl` to `/up` returned 200. In a clean clone of `main` from GitHub (`~/bb-dk1-check`, no `.env`), `docker compose run --rm test` also passed all 716 tests; the gem layer said CACHED, because Docker's build cache is shared by every folder on the Mac. The block below is the full list, including optional extras.
 
 ```bash
 docker compose build                       # builds the image; note each step, then run it again: every step says CACHED

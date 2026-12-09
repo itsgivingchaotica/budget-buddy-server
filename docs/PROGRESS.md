@@ -1640,8 +1640,13 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **GLOSSARY.md:** M3 renamed "Deploy", M4 "v1 features"; rows for the 13 M3 task IDs, IMP1, IMP2, IMP3+ and Q-37–Q-46.
 - **GitHub (owner's OK, 2026-12-05):** "M3 v1" renamed "M3 Deploy" and "M4 v1 features" created in both repos. Moved to M4 with a reason each: server #43, #31; client #36, #28, #27, #58, #25. Kept in M3: server #30 (Ruby 3.3.x, its own PR before DK2) and client #26 (Kinde 2.x; moves to M4 unless WEB0 finds WEB1 or IOS1 needs it). Task issues: docs #78, DK1–OPS1 server #79–#87 and client #62–#65, IMP1 #88 and IMP2 #89 in M4; linked in M3_SCOPE's traceability.
 
-### DK1 (Docker Compose for local dev and CI parity): #79 — built 2026-12-05, in review 2026-12-08
+### DK1 (Docker Compose for local dev and CI parity): #79 — merged 2026-12-08 (PR #91)
 - **Files:** `compose.yaml` (`db` postgres:17 + named volume + `pg_isready` health check, no published port; `web` dev server on 3000 with the working copy mounted and `.env` optional; `test` in profile `test` with the code baked in, no `.env`, CI's variables including `CI=true`, its own `bb_server_test`), `Dockerfile.dev` (one stage, gems before code for caching). `.env.example` names only and current. README "Running it locally" leads with Compose (native steps kept in a details block). `docs/INFRA_STUDY_NOTES.md` started (D-049) with the DK1 section. ARCHITECTURE as-built row.
 - **Checks:** `docker compose run --rm test` 716 runs, 0 failures (working copy, first build 2:05); the same in a clean clone of `main` plus these files with no `.env` (own Compose project and volume, removed afterwards; Docker's build cache was warm). `web`: `/up` 200, `/api/v1/me` without a token 401, dev database created and seeded (24 categories). `.env` absent from the image. No app code changed.
 - **Found:** GitHub Actions sets `CI=true`, which turns on eager loading in test; the `test` service sets it too. The README had no `{{VERIFY}}` placeholder; its "Verified" HTML comment now records the Compose run.
-- **Owner's manual run (reported 2026-12-08):** 716 tests passed, 2/2 containers started, `db` healthy. Still to confirm: `/up` with `curl`, and the clean-clone run from GitHub.
+- **Owner's manual run (reported 2026-12-08):** 716 tests passed, 2/2 containers started, `db` healthy. `/up` returned 200. Clean clone of `main` from GitHub: 716 runs, 0 failures, with its own containers and volume (build cache warm).
+
+### Ruby 3.3.0 → 3.3.14, CI on `ubuntu-latest`: #30 — built, in review (2026-12-08)
+- **Changed:** `.ruby-version`, `Gemfile`, `Gemfile.lock` (Ruby line only, no gem versions), `Dockerfile`, `Dockerfile.dev`, README; `ci.yml` back to `ubuntu-latest`. Ruby 3.3.14 installed on the Mac with rbenv, next to 3.3.0.
+- **Checks:** 716 runs, 0 failures on the Mac and with `docker compose run --rm --build test`; the production image builds and reports 3.3.14. CI on `ubuntu-latest` runs after the push.
+- **Noted:** Ruby warns that `csv` leaves the standard library in 3.4. Harmless on 3.3; the Gemfile needs the `csv` gem before any move to 3.4.

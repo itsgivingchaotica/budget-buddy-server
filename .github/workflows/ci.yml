@@ -16,10 +16,7 @@ concurrency:
 
 jobs:
   test:
-    # Pinned: the newest runner image (ubuntu-26.04) only has the latest Ruby
-    # 3.3 patch (3.3.14), and the Gemfile requires exactly 3.3.0 (as on the
-    # Mac). Move to ubuntu-latest when the project upgrades Ruby.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     services:
@@ -47,7 +44,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          # Version from .ruby-version (3.3.0).
+          # Version from .ruby-version.
           bundler-cache: true
 
       - name: Prepare the test database
