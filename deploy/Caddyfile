@@ -1,0 +1,31 @@
+# Caddy: HTTPS for the origin, in front of Puma (D-043). ORIGIN_SITE is the
+# origin's host name.
+#
+# Logs: no request headers at all (they include the X-Origin-Verify secret and
+# sign-in tokens) and no query strings (they can hold personal text). Caddy
+# hides Authorization and Cookie by itself, but not our secret. The same
+# filter is needed twice: errors such as a 502 go to the default logger, not
+# to the access log. bin/smoke-production-image checks both.
+{
+	admin off
+	log default {
+		output stdout
+		format filter {
+			request>headers delete
+			request>uri regexp \?.* ?[removed]
+			wrap json
+		}
+	}
+}
+
+{$ORIGIN_SITE} {
+	log {
+		output stdout
+		format filter {
+			request>headers delete
+			request>uri regexp \?.* ?[removed]
+			wrap json
+		}
+	}
+	reverse_proxy web:3000
+}

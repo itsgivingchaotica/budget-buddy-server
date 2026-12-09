@@ -1,8 +1,14 @@
 #!/bin/bash -e
 
-# If running the rails server then create or migrate existing database
 if [ "${1}" == "./bin/rails" ] && [ "${2}" == "server" ]; then
-  ./bin/rails db:prepare
+  # A container that was killed keeps its old pid file, and Rails would then
+  # refuse to start ("A server is already running").
+  rm -f tmp/pids/server.pid
+
+  # Off unless asked for: the deploy takes a backup, then migrates once (D-044).
+  if [ "${MIGRATE_ON_BOOT}" == "true" ]; then
+    ./bin/rails db:prepare
+  fi
 fi
 
 exec "${@}"

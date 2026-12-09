@@ -39,10 +39,13 @@ Rails.application.configure do
 
   # Assume all access to the app is happening through a SSL-terminating reverse proxy.
   # Can be used together with config.force_ssl for Strict-Transport-Security and secure cookies.
-  # config.assume_ssl = true
+  # CloudFront and Caddy handle HTTPS; Caddy talks to Puma over plain HTTP inside the server (D-043).
+  config.assume_ssl = true
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   config.force_ssl = true
+  # The health check calls /up over plain HTTP from inside the container.
+  config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
 
   # Log to STDOUT by default
   config.logger = ActiveSupport::Logger.new(STDOUT)
@@ -81,10 +84,12 @@ Rails.application.configure do
   config.active_record.dump_schema_after_migration = false
 
   # Enable DNS rebinding protection and other `Host` header attacks.
-  # config.hosts = [
-  #   "example.com",     # Allow requests from example.com
-  #   /.*\.example\.com/ # Allow requests from subdomains like `www.example.com`
-  # ]
-  # Skip DNS rebinding protection for the default health check endpoint.
-  # config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+  # APP_HOSTS: comma-separated host names this server answers to. Required: an
+  # empty list would switch the check off.
+  app_hosts = ENV.fetch("APP_HOSTS", "").split(",").map(&:strip).reject(&:empty?)
+  raise "APP_HOSTS must list the host names this server answers to" if app_hosts.empty?
+
+  config.hosts = app_hosts
+  # The health check asks for localhost.
+  config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
 end

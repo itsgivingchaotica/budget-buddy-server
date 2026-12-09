@@ -1,0 +1,102 @@
+#!/bin/bash
+# DK2 (production image): build the image, start it with Postgres 17 and Caddy,
+# and check it the way CloudFront and a stranger would reach it. Used by CI and
+# by hand. Every value is made up for the run; nothing is read from .env.
+#
+#   bin/smoke-production-image          # build, check, clean up
+#   KEEP=1 bin/smoke-production-image   # leave it running; prints how to stop it
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export BB_IMAGE="bb-server:smoke"
+export BB_SERVER_DATABASE_PASSWORD="$(openssl rand -hex 16)"
+export SECRET_KEY_BASE="$(openssl rand -hex 64)"
+export ORIGIN_VERIFY_SECRET="$(openssl rand -hex 32)"
+export ORIGIN_VERIFY_SECRET_PREVIOUS="$(openssl rand -hex 32)"
+export APP_HOSTS="origin.smoke.test"
+export ORIGIN_SITE="http://origin.smoke.test" # plain HTTP: no certificate in the smoke test
+export HTTP_BIND="127.0.0.1:${SMOKE_PORT:-18080}" HTTPS_BIND="127.0.0.1:${SMOKE_TLS_PORT:-18443}"
+export KINDE_ISSUER_URL="https://smoke.kinde.test" KINDE_AUDIENCE="https://api.smoke.test"
+export ANTHROPIC_API_KEY="" MIGRATE_ON_BOOT="false"
+
+compose() { docker compose --env-file /dev/null -p bb-smoke -f compose.production.yaml "$@"; }
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then compose logs --tail 40 web caddy || true; fi
+  if [ -n "${KEEP:-}" ] && [ "$status" -eq 0 ]; then
+    echo "Left running. Stop it with: docker rm -f \$(docker ps -aq --filter label=com.docker.compose.project=bb-smoke)"
+  else
+    compose down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+failures=0
+check() { # check NAME EXPECTED ACTUAL
+  if [ "$2" == "$3" ]; then echo "  ok    $1 ($3)"; else echo "  FAIL  $1: expected $2, got $3"; failures=$((failures + 1)); fi
+}
+via_caddy() { # via_caddy PATH [curl options]: the HTTP status
+  local path="$1"; shift
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Host: origin.smoke.test" "$@" "http://$HTTP_BIND$path" || true
+}
+in_web() { compose exec -T web curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
+
+echo "== Build"
+docker build --platform linux/arm64 -t "$BB_IMAGE" .
+check "architecture" "arm64" "$(docker image inspect -f '{{.Architecture}}' "$BB_IMAGE")"
+check "runs as" "rails" "$(docker run --rm --entrypoint whoami "$BB_IMAGE")"
+check "no .env in the image" "absent" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -e .env && echo present || echo absent')"
+
+echo "== Start (migrations are a separate step)"
+compose down -v --remove-orphans >/dev/null 2>&1 || true
+compose up -d --wait db
+compose up -d --wait web
+tables() { compose exec -T db psql -U bb_server -d bb_server_production -Atc "select count(*) from information_schema.tables where table_name = 'users'"; }
+check "booting doesn't migrate" "0" "$(tables)"
+compose run --rm -T web ./bin/rails db:prepare >/dev/null 2>&1
+check "db:prepare creates the tables" "1" "$(tables)"
+compose up -d --wait caddy
+
+echo "== Who gets in (D-051)"
+good=(-H "X-Origin-Verify: $ORIGIN_VERIFY_SECRET" -H "CloudFront-Viewer-Address: 203.0.113.7:4711")
+check "/up with the current secret" 200 "$(via_caddy /up "${good[@]}")"
+check "/up with the previous secret" 200 "$(via_caddy /up -H "X-Origin-Verify: $ORIGIN_VERIFY_SECRET_PREVIOUS")"
+check "/up without a secret" 403 "$(via_caddy /up)"
+check "/up with a wrong secret" 403 "$(via_caddy /up -H "X-Origin-Verify: $(openssl rand -hex 32)")"
+check "/up pretending to be local" 403 "$(via_caddy /up -H "X-Forwarded-For: 127.0.0.1")"
+check "API without a secret" 403 "$(via_caddy /api/v1/me)"
+check "API with the secret, not signed in" 401 "$(via_caddy "/api/v1/me?note=smoke-private-text" "${good[@]}" -H "Authorization: Bearer smoke-token-text")"
+check "/up from the server itself" 200 "$(in_web http://127.0.0.1:3000/up)"
+check "API from the server itself" 403 "$(in_web http://127.0.0.1:3000/api/v1/me)"
+check "unknown host name" 403 "$(in_web -H "X-Origin-Verify: $ORIGIN_VERIFY_SECRET" -H "Host: evil.test" http://127.0.0.1:3000/api/v1/me)"
+
+echo "== Rate limit per visitor"
+# 300 requests per 5 minutes. One visitor uses theirs up; another isn't affected.
+visitor() { via_caddy /api/v1/me -H "X-Origin-Verify: $ORIGIN_VERIFY_SECRET" -H "CloudFront-Viewer-Address: $1" -H "X-Forwarded-For: 192.0.2.$((RANDOM % 250))"; }
+# The limit is counted in fixed 5-minute windows: don't start just before one ends.
+left=$((300 - $(date +%s) % 300)); if [ "$left" -lt 60 ]; then sleep "$((left + 1))"; fi
+for i in $(seq 1 300); do visitor "198.51.100.10:$((20000 + i))" >/dev/null; done
+check "busy visitor's request 301" 429 "$(visitor 198.51.100.10:30000)"
+check "another visitor" 401 "$(visitor 198.51.100.11:30000)"
+
+echo "== Restart after a crash"
+compose kill web >/dev/null 2>&1
+check "while the app is down" 502 "$(via_caddy "/up?note=smoke-private-text" "${good[@]}" -H "Authorization: Bearer smoke-token-text")"
+compose up -d --wait web
+check "/up after the restart" 200 "$(via_caddy /up "${good[@]}")"
+
+echo "== Nothing secret in the logs"
+logs="$(compose logs --no-color 2>&1)"
+check "Caddy's access log is on" "yes" "$(grep -q 'http.log.access' <<<"$logs" && echo yes || echo no)"
+check "Caddy's error log has the 502" "yes" "$(grep -q 'http.log.error' <<<"$logs" && echo yes || echo no)"
+check "Rails' request log is on" "yes" "$(grep -q 'Started GET' <<<"$logs" && echo yes || echo no)"
+absent() { grep -qF -- "$1" <<<"$logs" && echo found || echo absent; }
+check "current secret" absent "$(absent "$ORIGIN_VERIFY_SECRET")"
+check "previous secret" absent "$(absent "$ORIGIN_VERIFY_SECRET_PREVIOUS")"
+check "sign-in token" absent "$(absent smoke-token-text)"
+check "database password" absent "$(absent "$BB_SERVER_DATABASE_PASSWORD")"
+check "query text in Caddy's logs" absent "$(grep '"logger":"http.log' <<<"$logs" | grep -qF smoke-private-text && echo found || echo absent)"
+check "query text anywhere" absent "$(absent smoke-private-text)"
+
+if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed"; exit 1; fi
+echo "All checks passed"

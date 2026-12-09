@@ -453,6 +453,25 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-051 — Verifying requests come from our CloudFront
+
+**Status:** Approved (owner, 2026-12-08). Built in DK2 (production image, server #80). Adds to D-043 (one CloudFront distribution) and D-045 (secrets in Parameter Store).
+
+- **Why:** behind CloudFront the server doesn't see visitors' addresses, so the per-IP rate limit would be shared. CloudFront's address ranges cover every AWS customer's distributions, so an address can't prove a request came through ours.
+- **Decision:** our distribution adds a secret header, `X-Origin-Verify`, to every origin request (CloudFront overwrites a visitor's own copy). Only with a valid secret does the server trust `CloudFront-Viewer-Address` as the visitor's address. `X-Forwarded-For` is never used.
+- **No valid secret → 403.** The one exception is `GET /up` from inside the app's own container (health check, deploy script). The external uptime monitor uses the CloudFront address.
+- **Rotation without downtime:** two values are accepted, `ORIGIN_VERIFY_SECRET` (current) and `ORIGIN_VERIFY_SECRET_PREVIOUS`. Steps, for `DEPLOYMENT.md` (OPS1):
+  1. Generate a new value (`openssl rand -hex 32`).
+  2. On the server, set previous = the old value and current = the new one; restart. Both now work.
+  3. Change the header in CloudFront to the new value and wait until the distribution shows "Deployed".
+  4. Check `/up` and a signed-in request through CloudFront.
+  5. Clear the previous value and restart. The old secret now gets 403.
+- **Never in logs:** the app removes the header before anything else runs and keeps only digests. Caddy's access and error logs drop all request headers and query strings. `bin/smoke-production-image` checks the real logs in CI.
+- **If the address can't be read:** the request is served, those visitors share one rate limit, and a warning without the value is logged. AWS documents no IPv6 example, so OPS1 checks a real IPv6 request.
+- **Rejected:** trusting CloudFront's published ranges (the list goes out of date, and it isn't specific to us).
+
+---
+
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |

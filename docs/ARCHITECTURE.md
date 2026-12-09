@@ -424,9 +424,12 @@ sequenceDiagram
 
 ### 7.3 Deployment configuration (✅)
 - **Server:**
-  - The Rails 7.1 generated `Dockerfile`: multi-stage, `ruby:3.3.14-slim`, `RAILS_ENV=production`, runs as a non-root `rails` user, `EXPOSE 3000`.
-  - The entrypoint runs `bin/rails db:prepare` before `rails server`.
-  - `production.rb`: `force_ssl = true`, logs to STDOUT, `config.hosts` not set, Active Storage `:local`.
+  - **Production image (DK2, 2026-12-08):** `Dockerfile`, multi-stage, `ruby:3.3.14-slim`, arm64, no development or test gems, non-root `rails` user that can write only to `log`, `storage` and `tmp`. `Dockerfile.dockerignore` leaves out tests and docs. 110 MB compressed.
+  - The entrypoint clears a stale pid file, and runs `db:prepare` only with `MIGRATE_ON_BOOT=true` (off by default).
+  - `production.rb`: `assume_ssl` and `force_ssl` (`/up` not redirected), `config.hosts` from `APP_HOSTS` (required; `/up` exempt), logs to STDOUT, Active Storage `:local`.
+  - **`OriginGuard`** (`lib/middleware/origin_guard.rb`, production only, first in the stack, D-051): needs a valid `X-Origin-Verify` secret (current or previous), then sets `REMOTE_ADDR` from `CloudFront-Viewer-Address`; otherwise 403, except `GET /up` from inside the container.
+  - `compose.production.yaml`: Postgres 17 (64 MB shared buffers), the app (one Puma process, 3 threads) and Caddy (`deploy/Caddyfile`; logs without headers or query strings). Only Caddy publishes ports. Not deployed anywhere yet.
+  - `bin/smoke-production-image` builds and checks all of this; CI's `image` job runs it on `ubuntu-24.04-arm`.
   - Production database: `bb_server_production`, user `bb_server`, password from `BB_SERVER_DATABASE_PASSWORD` (or `DATABASE_URL`).
   - `cable.yml` production uses Redis, but the `redis` gem isn't installed. ActionCable isn't used, so this has no effect today.
   - Puma: `RAILS_MAX_THREADS` (5), `WEB_CONCURRENCY` (1), `PORT` (3000).

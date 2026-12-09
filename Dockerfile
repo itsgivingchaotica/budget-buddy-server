@@ -1,59 +1,61 @@
-# syntax = docker/dockerfile:1
+# syntax=docker/dockerfile:1
+#
+# DK2 (production image). Built for linux/arm64, the server's Graviton chip
+# (D-042). Development and tests use Dockerfile.dev. What's left out of this
+# image is listed in Dockerfile.dockerignore.
 
-# Make sure RUBY_VERSION matches the Ruby version in .ruby-version and Gemfile
+# Keep in step with .ruby-version and the Gemfile.
 ARG RUBY_VERSION=3.3.14
-FROM registry.docker.com/library/ruby:$RUBY_VERSION-slim as base
+FROM ruby:$RUBY_VERSION-slim AS base
 
-# Rails app lives here
 WORKDIR /rails
 
-# Set production environment
+# MALLOC_ARENA_MAX limits how many memory pools the C library keeps, which
+# keeps a threaded Ruby process smaller.
 ENV RAILS_ENV="production" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
-    BUNDLE_WITHOUT="development"
+    BUNDLE_WITHOUT="development:test" \
+    MALLOC_ARENA_MAX="2"
 
 
-# Throw-away build stage to reduce size of final image
-FROM base as build
+# Build stage: has the compilers; thrown away afterwards.
+FROM base AS build
 
-# Install packages needed to build gems
 RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y build-essential git libpq-dev libvips pkg-config
+    apt-get install --no-install-recommends -y build-essential git libpq-dev libyaml-dev pkg-config
 
-# Install application gems
 COPY Gemfile Gemfile.lock ./
 RUN bundle install && \
     rm -rf ~/.bundle/ "${BUNDLE_PATH}"/ruby/*/cache "${BUNDLE_PATH}"/ruby/*/bundler/gems/*/.git && \
     bundle exec bootsnap precompile --gemfile
 
-# Copy application code
 COPY . .
 
-# Precompile bootsnap code for faster boot times
-RUN bundle exec bootsnap precompile app/ lib/
+# The app's user (1000, created below) owns only the folders it writes to. Set
+# here because changing the owner in the final stage would store a second copy.
+RUN bundle exec bootsnap precompile app/ lib/ && \
+    mkdir -p log storage tmp/pids && \
+    chown -R 1000:1000 log storage tmp
 
 
-# Final stage for app image
+# Final stage: only what's needed to run. libpq5 is the Postgres client
+# library; curl is for the health check.
 FROM base
 
-# Install packages needed for deployment
 RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y curl libvips postgresql-client && \
+    apt-get install --no-install-recommends -y curl libpq5 && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
-# Copy built artifacts: gems, application
+# Run as a non-root user.
+RUN useradd rails --uid 1000 --create-home --shell /bin/bash
+
 COPY --from=build /usr/local/bundle /usr/local/bundle
 COPY --from=build /rails /rails
 
-# Run and own only the runtime files as a non-root user for security
-RUN useradd rails --create-home --shell /bin/bash && \
-    chown -R rails:rails db log storage tmp
 USER rails:rails
 
-# Entrypoint prepares the database.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]
 
-# Start the server by default, this can be overwritten at runtime
 EXPOSE 3000
 CMD ["./bin/rails", "server"]
