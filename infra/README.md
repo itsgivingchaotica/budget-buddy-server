@@ -191,11 +191,13 @@ Paste the outputs table from step 1e and the credential report's result back to 
 Edit the template, then create a change set with no `--parameter-overrides`: `deploy` keeps the stored values, including the secret. From `bb-server/`, on the branch that holds the change:
 
 ```bash
-aws cloudformation deploy --stack-name bb-prod --template-file infra/bb-prod.yaml --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
+aws cloudformation deploy --stack-name bb-prod --template-file infra/bb-prod.yaml --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --tags Project=bb-prod
 ```
 
+Always keep `--tags Project=bb-prod`. Without it, CloudFormation removes the stack's tag from every resource, and the change set lists all 23 as `Modify`.
+
 ```bash
-CS=$(aws cloudformation list-change-sets --stack-name bb-prod --query 'Summaries[0].ChangeSetId' --output text)
+CS=$(aws cloudformation list-change-sets --stack-name bb-prod --query "Summaries[?Status=='CREATE_COMPLETE'] | [-1].ChangeSetId" --output text)
 ```
 
 Read it, checking the **Replacement** column. `True` on `Server` means a new server, and the database on it would be gone: stop and restore from backup first.
