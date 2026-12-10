@@ -1688,7 +1688,14 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Understanding check (2026-12-09):** passed on the second round (`:*` trust, `Host` forwarding, server replacement; the first answers for 1 and 3 were corrected with worked examples).
 - **AWS0 (#81):** closed (the owner confirmed MFA, the Anthropic spend limit and Apple's approval).
 
-### DEP1 (server deploy pipeline): #83 — built, uncommitted, waiting for the owner's review (2026-12-09, handoff #10)
+### DEP1 (server deploy pipeline): #83 — merged (PR #98) and live (2026-12-10, handoff #10)
+- **Live (2026-12-10):**
+  - Stack updated first (the change set showed `DeployDocument` and a reference-only `DeployRole`; the README command now keeps `--tags Project=bb-prod`).
+  - First deploy: **9 min 17 s from merge to live** (CI 6 min, deploy 3½ min).
+  - `/up` healthy through CloudFront; direct HTTP and HTTPS requests to the Elastic IP time out.
+  - **Rollback test passed:** a release that never starts got a pre-deploy backup, failed `/up` after 3 minutes, and was rolled back to the live SHA in 22 s; `/up` returned 200 afterwards.
+  - The Cloudflare token appears in 0 lines of Caddy's log; Caddy holds 1 Let's Encrypt certificate obtained through DNS.
+  - 0 secret-pattern matches in the Deploy run's log.
 - **Files:**
   - `.github/workflows/deploy.yml`: `workflow_run` after CI on `main`, `production` environment, OIDC, arm64 builds of `bb-app` and `bb-caddy` pushed as `:<sha>` (skipped if already in ECR), `bb-deploy` through SSM, fails if the server fails.
   - `deploy/deploy.sh` and `bin/backup` (both shipped inside `bb-app:<sha>`).

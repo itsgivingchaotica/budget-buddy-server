@@ -1,6 +1,6 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-09 (DEP1)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-10 (DEP1, owner's checks)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
@@ -296,7 +296,25 @@ merge to main → CI (tests, image smoke test, deploy test, template checks)
 
 ### Commands the owner ran
 
-*(Filled in after the first deploy: the stack update, the merge-to-live time, the `/up` and direct-IP checks, and the rollback test.)*
+All on 2026-12-10, from `bb-server/` on the Mac, signed in with `aws login`. The full commands are in `infra/README.md`.
+
+1. **Stack update** (the `bb-deploy` document's new steps): `aws cloudformation deploy … --no-execute-changeset --tags Project=bb-prod`, then `describe-change-set`, then `execute-change-set`, then `wait stack-update-complete`.
+   - The first change set listed all 23 resources as `Modify`, because the command was missing `--tags`, so CloudFormation would have removed the stack's tag everywhere. It was deleted without being run. The second listed `DeployDocument` (a new version) and `DeployRole`. `DeployRole` was only there because its policy refers to the document by name (`ResourceReference`, `Dynamic`). The update ran and printed `UPDATED`.
+   - **Lesson:** always read the change set before executing it. A list longer than you expect usually means the command is missing something.
+2. **First deploy:** merged PR #98. CI 6 min, deploy 3½ min: **9 min 17 s from merge to live**. Seen in Actions → Deploy: `env file written (9 values, mode 600)`, `no database yet (first deploy): no pre-deploy backup`, `migrations`, `health check`, `live: 60feb64b8a4e`.
+3. **Live checks:**
+   - `curl -i https://<distribution>/up` → healthy (Rails' green `/up` page) through CloudFront.
+   - `curl -i --max-time 10 http://<elastic-ip>/up` and the `https://` version → both `Connection timed out`. The security group admits only CloudFront.
+4. **Rollback test:** pushed a copy of the live image that never starts (`CMD ["sleep", "infinity"]`) under the made-up SHA `deadbeef…`. Sent it through `bb-deploy` with `aws ssm send-command`. Result `Failed`, which is the expected result:
+   - pre-deploy backup uploaded (encrypted with the backup key);
+   - `/up` failed after 3 minutes;
+   - rolled back to `60feb64b8a4e` in 22 s;
+   - `/up` returned 200 again.
+
+   Then deleted the `deadbeef…` tags from ECR.
+5. **Caddy checks** through `AWS-RunShellScript` (the owner's role, not the deploy role):
+   - The Cloudflare token appears in **0** lines of Caddy's log. The check read the token on the server and printed only a count.
+   - Caddy holds **1** certificate from Let's Encrypt. Only the DNS challenge can work, since the server isn't reachable from the internet.
 
 ### Interview questions (with short model answers)
 
