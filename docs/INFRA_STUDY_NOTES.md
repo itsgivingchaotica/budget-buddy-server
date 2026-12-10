@@ -1,10 +1,10 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-08 (INF1)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-09 (DEP1)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
-Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds ✅, Compose services/volumes/health checks ✅, arm64 vs amd64 ✅; IAM users vs roles vs policies ✅, least privilege ✅, OIDC federation and trust policies ✅, instance roles ✅; ECR ✅; SSM Run Command and Session Manager vs SSH; Parameter Store vs Secrets Manager ✅; KMS envelope encryption and key policies ✅; S3 versioning, lifecycle and Block Public Access ✅; CloudFront origins and behaviours ✅ (OAC moves to M4 with WEB2, D-053); EBS encryption ✅; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift ✅; cost controls.
+Concepts to cover by the end of M3 (`product/M3_SCOPE.md`, D-049): images vs containers ✅, layers and caching ✅, multi-stage builds ✅, Compose services/volumes/health checks ✅, arm64 vs amd64 ✅; IAM users vs roles vs policies ✅, least privilege ✅, OIDC federation and trust policies ✅, instance roles ✅; ECR ✅; SSM Run Command and Session Manager vs SSH ✅; Parameter Store vs Secrets Manager ✅; KMS envelope encryption and key policies ✅; S3 versioning, lifecycle and Block Public Access ✅; CloudFront origins and behaviours ✅ (OAC moves to M4 with WEB2, D-053); EBS encryption ✅; RPO/RTO and restore drills; CloudFormation stacks, change sets and drift ✅; cost controls.
 
 ---
 
@@ -244,3 +244,73 @@ aws iam get-credential-report --query Content --output text | base64 --decode | 
 
 5. **Why preview a change set instead of deploying straight away?**
    Some changes *replace* a resource rather than edit it. For our server, replacement means a new disk without the database. The change set shows "Replacement: True" before anything happens, so I can stop, take a backup or change the plan.
+
+---
+
+## DEP1 — Server deploy pipeline (#83)
+
+### The concept in plain words
+
+- **Continuous deployment:** every change merged to `main`, once its tests pass, goes to production by itself. Nobody logs in to a server.
+- **Container registry (ECR):** a private store for images, like GitHub for code. Each image gets a **tag**. Ours is the commit SHA, the 40-character ID of a commit, so "what's running" always maps to exact code. Our tags are **immutable**: once `bb-app:<sha>` exists, nothing can replace it.
+- **SSM Run Command vs SSH:** SSH means an open port and a key that can be stolen. Run Command works the other way round. The SSM agent on the server *calls out* to AWS and asks for work, so no inbound port is needed. Who may send what is an IAM decision, logged by AWS. **Session Manager** is the same idea for an interactive shell.
+- **SSM document:** a named, versioned script with typed parameters. Ours, `bb-deploy`, accepts exactly one value (a SHA) and runs one script.
+- **Health check:** asking a running program "are you OK?" (`/up` answers 200) before trusting it with traffic.
+- **Rollback:** going back to the last release that worked. Because images are immutable and tagged by SHA, the previous release is just "start the previous tag".
+- **Recovery point:** the moment you can restore to. Ours is the last backup, which is never older than the last deploy, because each deploy backs up first.
+
+### How Budget Buddy uses it
+
+```text
+merge to main → CI (tests, image smoke test, deploy test, template checks)
+  → Deploy workflow (OIDC → bb-server-deploy role)
+      build bb-app:<sha> and bb-caddy:<sha> for arm64 → push to ECR
+      send bb-deploy(sha) to the server through SSM, wait, print its output
+  → on the server, the bb-deploy document:
+      write /opt/bb/infra.env (repositories, bucket, key: from CloudFormation)
+      pull bb-app:<sha>, copy out deploy.sh, bin/backup, compose.production.yaml
+      run that deploy.sh:
+        1 /bb/prod/* → /opt/bb/prod.env (root only, mode 600)
+        2 pull both images
+        3 pre-deploy backup → S3 (skipped only on the very first deploy)
+        4 migrations once, in a one-off container
+        5 docker compose up -d
+        6 /up inside the app AND through Caddy's HTTPS on the origin's name
+        7 failed? start the previous SHA again, check it, report failure
+```
+
+**Choices worth explaining:**
+
+- **The script comes from the image (D-054).** The server runs the `deploy.sh` that was reviewed and merged with that commit. Nothing is copied to the server by hand, so nothing drifts.
+- **Backup before migrations.** A migration can change data. With a backup taken a minute earlier, the worst case is restoring that dump. The upload is checked: the dump must read back with `pg_restore --list`, and S3 must report it encrypted with *our* key.
+- **Rollback doesn't undo migrations.** Our migrations are additive (house rule), so the previous code still works with the newer tables. A migration that broke old code would need a restore instead.
+- **Caddy prints a malformed token.** We found that the Cloudflare module puts an invalid token *into its error message*. So `deploy.sh` checks the token's shape first and stops without showing it.
+- **Values in single quotes.** The env file says `NAME='value'`, so Compose never treats a `$` in a secret as a variable.
+- **The first certificate.** The very first deploy waits up to 3 minutes for Let's Encrypt via Cloudflare DNS before deciding `/up` failed.
+
+### The trade-off and its alternative
+
+- **Our script on one server vs CodeDeploy, ECS or Kubernetes:** those add rolling deploys, several servers and managed rollbacks, but cost money (a load balancer alone is ≈ $16/month) and add parts. A short script on one server is enough for a handful of users, and it's all visible in ~170 lines.
+- **Downtime:** `compose up -d` replaces the app container, so there are a few seconds without the app during each deploy. Zero-downtime would need two app containers behind Caddy, and our 1 GiB of memory has no room for that.
+- **`workflow_run` vs one big CI file:** the deploy workflow starts only when the CI workflow *finished successfully* on `main`. CI stays secret-free and runs for every branch; only the deploy has AWS access.
+
+### Commands the owner ran
+
+*(Filled in after the first deploy: the stack update, the merge-to-live time, the `/up` and direct-IP checks, and the rollback test.)*
+
+### Interview questions (with short model answers)
+
+1. **How does a merge reach production without any stored credentials?**
+   GitHub Actions gets a short-lived OIDC token. AWS exchanges it for a role that only our `main` production jobs can assume. That role can push to two ECR repositories and send one SSM document to one server. The server pulls the images with its own instance role.
+
+2. **Why use SSM Run Command instead of SSH?**
+   No inbound port and no key to leak. The agent on the server calls out to AWS for commands. IAM decides who may send what, every command is logged, and our document only accepts a commit SHA.
+
+3. **What happens if a release is broken?**
+   The deploy backs up first, migrates, starts the new containers, then checks `/up` inside the app and through HTTPS. If that fails for 3 minutes, it starts the previous SHA's images again, checks them, and marks the deploy as failed so the workflow turns red.
+
+4. **Why tag images by commit SHA, and why immutable?**
+   The tag says exactly which code is running, and a rollback is just "run the previous tag". Immutable tags mean nobody can push different code under a tag we've already deployed.
+
+5. **What's your recovery point, and how did you choose it?**
+   At worst, the last nightly backup or the last deploy's backup, whichever is newer: up to a day of changes. RDS point-in-time recovery would shrink that to minutes but costs about $12/month more. With a few users who can re-import their CSV exports, a day was an acceptable trade.

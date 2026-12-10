@@ -407,11 +407,12 @@ Resources:
                 Action: ssm:GetCommandInvocation
                 Resource: "*" # this action has no resource-level permissions
 
-  # D-054: the only command the deploy role can run: deploy.sh with one commit
-  # SHA. The pattern allows exactly 40 lowercase hex characters, so nothing
-  # else (spaces, ";", "$(...)") can reach the shell. DEP1 adds deploy.sh to
-  # the bb-app image and changes this step to copy it out of bb-app:<sha>
-  # before running it.
+  # D-054 (custom SSM deploy document): the only command the deploy role can
+  # run. One parameter, a commit SHA of exactly 40 lowercase hex characters,
+  # so nothing else (spaces, ";", "$(...)") can reach the shell. The steps:
+  # write infra.env (non-secret values from this stack), pull bb-app:<sha>,
+  # copy that commit's deploy.sh, Compose file and bin/backup out of the image,
+  # and run its deploy.sh. So each deploy runs the scripts reviewed with it.
   DeployDocument:
     Type: AWS::SSM::Document
     Properties:
@@ -420,7 +421,7 @@ Resources:
       UpdateMethod: NewVersion # edits keep the name (a new version, not a new document)
       Content:
         schemaVersion: "2.2"
-        description: Deploy one commit of Budget Buddy (deploy.sh <sha>)
+        description: Deploy one commit of Budget Buddy (deploy.sh from bb-app:<sha>)
         parameters:
           sha:
             type: String
@@ -432,7 +433,32 @@ Resources:
             inputs:
               timeoutSeconds: "900"
               runCommand:
-                - /opt/bb/deploy/deploy.sh {{ sha }}
+                - !Sub |
+                    set -euo pipefail
+                    export HOME=/root # SSM may run without HOME; docker login stores its token there
+                    export AWS_REGION=${AWS::Region} AWS_DEFAULT_REGION=${AWS::Region}
+                    install -d -m 700 /opt/bb /opt/bb/releases /opt/bb/backups
+                    umask 077
+                    cat > /opt/bb/infra.env <<'INFRA'
+                    BB_APP_REPO=${AppRepository.RepositoryUri}
+                    BB_CADDY_REPO=${CaddyRepository.RepositoryUri}
+                    BB_BACKUP_BUCKET=${BackupBucket}
+                    BB_BACKUP_KEY_ARN=${BackupKey.Arn}
+                    export AWS_REGION=${AWS::Region} AWS_DEFAULT_REGION=${AWS::Region}
+                    INFRA
+                    SHA='{{ sha }}'
+                    REL="/opt/bb/releases/$SHA"
+                    aws ecr get-login-password | docker login --username AWS --password-stdin "$(echo ${AppRepository.RepositoryUri} | cut -d/ -f1)"
+                    docker pull --quiet "${AppRepository.RepositoryUri}:$SHA"
+                    rm -rf "$REL"
+                    install -d -m 700 "$REL"
+                    CID="$(docker create "${AppRepository.RepositoryUri}:$SHA")"
+                    docker cp "$CID:/rails/compose.production.yaml" "$REL/"
+                    docker cp "$CID:/rails/deploy/deploy.sh" "$REL/"
+                    docker cp "$CID:/rails/bin/backup" "$REL/"
+                    docker rm "$CID" >/dev/null
+                    chmod 700 "$REL/deploy.sh" "$REL/backup"
+                    exec "$REL/deploy.sh" "$SHA"
 
   # ---------------------------------------------------------------- server
   Server:

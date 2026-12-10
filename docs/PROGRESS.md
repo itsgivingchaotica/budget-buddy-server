@@ -1665,7 +1665,7 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Found:** the web export builds and the main screens work in a browser with a stand-in for Kinde. Real sign-in crashes: Kinde's React Native SDK picks up the browser's own `sessionStorage`. Also broken: CSV import, "Archive bill", the welcome picture, wide screens. WEB1 estimated at 8–11 hours. Report: `docs/reports/WEB0-2026-12-08.md` in budget-buddy-native.
 - **Decided:** WEB1, WEB2 and Kinde 2.x (client #26) move to M4. INF1 loses the web bucket, the web deploy role and the static-files behaviour. Reviewers get a recording plus TestFlight external testing.
 
-### INF1 (infrastructure as code): #82 — stack live (2026-12-09), waiting for commit and PR (handoff #10)
+### INF1 (infrastructure as code): #82 — merged 2026-12-09 (PR #97); stack live
 - **Files:** `infra/bb-prod.yaml` (23 resources, stack `bb-prod`, us-east-2), `infra/check_template.py` (security checks), `infra/PARAMETERS.md` (9 `/bb/prod/*` values and the owner's commands), `infra/README.md` (owner steps 1–6), CI job `infra` (cfn-lint 1.62.0 + the checks; no AWS credentials). INF1 section in `docs/INFRA_STUDY_NOTES.md`.
 - **Settled:** ECR = two repositories, `bb-app` and `bb-caddy` (D-052's open point). The D-051 secret reaches CloudFront as a `NoEcho` parameter, because `ssm-secure` references don't cover CloudFront headers. KMS rotation is on: free in year 1, then +$1/month, +$2/month from year 3. The managed `AllViewerExceptHostHeader` policy forwards Authorization and `CloudFront-Viewer-Address`, but not Host.
 - **Beyond the handoff's list:**
@@ -1687,3 +1687,31 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Kinde (2026-12-09):** the business has only its Production environment ("not live"; the Live switch is only a label), and development has been using it too. Disabling self sign-up applies to a whole environment.
 - **Understanding check (2026-12-09):** passed on the second round (`:*` trust, `Host` forwarding, server replacement; the first answers for 1 and 3 were corrected with worked examples).
 - **AWS0 (#81):** closed (the owner confirmed MFA, the Anthropic spend limit and Apple's approval).
+
+### DEP1 (server deploy pipeline): #83 — built, uncommitted, waiting for the owner's review (2026-12-09, handoff #10)
+- **Files:**
+  - `.github/workflows/deploy.yml`: `workflow_run` after CI on `main`, `production` environment, OIDC, arm64 builds of `bb-app` and `bb-caddy` pushed as `:<sha>` (skipped if already in ECR), `bb-deploy` through SSM, fails if the server fails.
+  - `deploy/deploy.sh` and `bin/backup` (both shipped inside `bb-app:<sha>`).
+  - `deploy/caddy/` (Caddy 2.11.9 + `caddy-dns/cloudflare` v0.2.4, Caddyfile baked in, `acme_dns cloudflare`).
+  - `compose.production.yaml` (Postgres **17.12** pinned, `BB_CADDY_IMAGE`, the token for Caddy, no Caddyfile mount).
+  - `Dockerfile.dockerignore` (keeps the three release files in the image).
+  - The `bb-deploy` document now does D-054's extraction; `check_template.py` updated.
+  - `bin/test-deploy` (CI `image` job).
+  - `infra/README.md` (stack update, deploy checks, rollback test).
+- **Found:**
+  - Caddy's Cloudflare module prints a malformed token **in its error message** (it also fails on an empty one). `deploy.sh` checks the format first (old 35–50-character tokens and new `cfut_`/`cfat_` ones), and the smoke test uses a well-formed fake.
+  - `tr … | head` makes `pipefail` scripts exit with 141 (SIGPIPE); fake values now come from `openssl rand -hex`.
+  - A `[[ … ]] && rm` as the last command of a loop would have made a successful deploy report failure.
+  - A temporary file with decrypted values could have outlived a failed run; it's now removed on every exit.
+- **Production seeding:** `db:prepare` on the new database loads the schema and `db/seeds.rb` (24 categories and the legacy default tags, no users). The demo account waits for DS1.
+- **Checks:**
+  - shellcheck and actionlint clean; cfn-lint and the template checks clean.
+  - `bin/smoke-production-image`: 32/32 (new: release files in the image, no Caddy build files in it, the Cloudflare module, the token absent from logs).
+  - `bin/test-deploy`: 33/33. Scenarios: a first deploy with no backup; a broken app → backup, then rollback to A; a broken Caddy with a healthy app → rollback to A; a malformed token; a missing parameter; no temporary secret files left after failures; no secret in any output.
+- **Mutation checks: 15/15 caught** (each confirmed: the mutant's first deploy passed, then the specific check failed).
+  - The first run missed 2: the health check always passing, and temporary files kept. Both were test gaps, closed by the Caddy-only scenario and a temp-file check after failures.
+- **Found while testing on the Mac:**
+  - SSM may run without `HOME`, so the document now sets `HOME=/root` for `docker login`.
+  - The test skips `docker login`. Earlier runs had saved a fake local-registry login in the owner's Docker settings, which was removed; a keychain prompt from the test was cancelled.
+  - The mutation runs filled the Mac's disk; cleaned up (only the Builder's test images, build cache and today's unnamed volumes), and the harness now deletes each image.
+

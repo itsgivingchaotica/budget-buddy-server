@@ -188,8 +188,108 @@ Paste the outputs table from step 1e and the credential report's result back to 
 
 ## Later changes to the stack
 
-Edit the template, then repeat steps 1c–1e with no `--parameter-overrides`: `deploy` keeps the stored values, including the secret. Before executing, check the change set's **Replacement** column, using the command below. `True` on `Server` means a new server: the database on it would be gone. Stop and restore from backup first.
+Edit the template, then create a change set with no `--parameter-overrides`: `deploy` keeps the stored values, including the secret. From `bb-server/`, on the branch that holds the change:
 
 ```bash
-aws cloudformation describe-change-set --change-set-name CHANGE_SET_ARN --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output table
+aws cloudformation deploy --stack-name bb-prod --template-file infra/bb-prod.yaml --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --tags Project=bb-prod
 ```
+
+Always keep `--tags Project=bb-prod`. Without it, CloudFormation removes the stack's tag from every resource, and the change set lists all 23 as `Modify`.
+
+```bash
+CS=$(aws cloudformation list-change-sets --stack-name bb-prod --query "Summaries[?Status=='CREATE_COMPLETE'] | [-1].ChangeSetId" --output text)
+```
+
+Read it, checking the **Replacement** column. `True` on `Server` means a new server, and the database on it would be gone: stop and restore from backup first.
+
+```bash
+aws cloudformation describe-change-set --change-set-name "$CS" --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output table
+```
+
+If it's what you expected, execute it and wait:
+
+```bash
+aws cloudformation execute-change-set --change-set-name "$CS"
+```
+
+```bash
+aws cloudformation wait stack-update-complete --stack-name bb-prod && echo UPDATED
+```
+
+## Deploys (DEP1)
+
+A merge to `main` deploys by itself: CI passes, then `.github/workflows/deploy.yml` builds `bb-app` and `bb-caddy` for the commit and sends the `bb-deploy` document to the server. The document copies that commit's `deploy/deploy.sh` out of the image and runs it (D-054): backup, migrations, start, `/up` check, rollback. Watch it in GitHub → Actions → **Deploy**.
+
+**Check it's live** (replace `DISTRIBUTION` with `DistributionDomainName` from the stack outputs):
+
+```bash
+curl -i https://DISTRIBUTION/up
+```
+
+**Success:** `HTTP/2 200`.
+
+**Check the server refuses direct visits** (replace `ELASTIC_IP`). The security group drops the packets, so this waits and then gives up:
+
+```bash
+curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' https://ELASTIC_IP/up
+```
+
+**Success:** `curl: (28) … timed out` and `000`. No answer at all, not even an error page.
+
+## Rollback test (once, DEP1)
+
+This proves a broken release rolls back by itself. You build a copy of the **live** release whose app never starts, push it under a made-up SHA, and send it through the same `bb-deploy` document. The deploy takes a pre-deploy backup, starts the broken copy, sees `/up` fail, and puts the live release back. The made-up SHA is never on `main`.
+
+All in Terminal from `bb-server/`, after `aws login`. Docker Desktop must be running.
+
+**1. Values.** Replace `DISTRIBUTION` with `DistributionDomainName` from the stack outputs:
+
+```bash
+export AWS_REGION=us-east-2 AWS_PAGER=""
+APP=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='AppRepositoryUri'].OutputValue" --output text)
+CADDY=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='CaddyRepositoryUri'].OutputValue" --output text)
+INSTANCE=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)
+LIVE=$(gh run list -R itsgivingchaotica/budget-buddy-server --workflow Deploy --status success --limit 1 --json headSha --jq '.[0].headSha')
+BROKEN=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+print "LIVE=$LIVE"
+```
+
+**Success:** `LIVE=` and a 40-character SHA: the commit the last successful deploy shipped.
+
+**2. Build and push the broken copy** (same image, but the app process never starts):
+
+```bash
+aws ecr get-login-password | docker login --username AWS --password-stdin "${APP%%/*}"
+docker pull --platform linux/arm64 "$APP:$LIVE"
+printf 'FROM %s\nCMD ["sleep", "infinity"]\n' "$APP:$LIVE" | docker build --platform linux/arm64 -t "$APP:$BROKEN" -
+docker push "$APP:$BROKEN"
+aws ecr put-image --repository-name bb-caddy --image-tag "$BROKEN" --image-manifest "$(aws ecr batch-get-image --repository-name bb-caddy --image-ids imageTag="$LIVE" --query 'images[0].imageManifest' --output text)" >/dev/null && echo "caddy tagged"
+```
+
+**3. Deploy it through the same document:**
+
+```bash
+CMD=$(aws ssm send-command --document-name bb-deploy --instance-ids "$INSTANCE" --parameters "sha=$BROKEN" --comment "rollback test" --query Command.CommandId --output text)
+```
+
+Wait about 5 minutes (the `/up` check tries for 3), then:
+
+```bash
+aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" --query '[Status, StandardOutputContent]' --output text
+```
+
+**Success:** status `Failed`, and the output's last lines say `/up check failed for deadbeefdead…` and `rolled back to <first 12 of LIVE>, which is healthy`. Then:
+
+```bash
+curl -i https://DISTRIBUTION/up
+```
+
+**Success:** `HTTP/2 200`, the live release, back on its own.
+
+**4. Tidy up** (removes the made-up tags from ECR; your own role can delete, the deploy role can't):
+
+```bash
+aws ecr batch-delete-image --repository-name bb-app --image-ids imageTag="$BROKEN" >/dev/null && aws ecr batch-delete-image --repository-name bb-caddy --image-ids imageTag="$BROKEN" >/dev/null && echo "removed"
+```
+
+The rollback test leaves one pre-deploy backup named `…-deadbeefdead.dump`; it expires with the others after 30 days.

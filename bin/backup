@@ -1,0 +1,43 @@
+#!/bin/bash
+# DEP1 (server deploy pipeline): back up the production database to S3.
+#
+#   backup predeploy <label>   # deploy.sh, before migrations (D-044)
+#   backup daily               # nightly systemd timer (BK1)
+#
+# pg_dump (custom format) from the running db container → checked with
+# pg_restore --list → one PUT to the backup bucket under daily/ or predeploy/,
+# encrypted with the backup KMS key (D-046). The server can write backups but
+# never read, list, delete or decrypt them (INF1). One PUT, not a multipart
+# upload: multipart with SSE-KMS needs kms:Decrypt, which the server lacks.
+# Prints the object key and size only.
+set -euo pipefail
+
+KIND="${1:-}"; LABEL="${2:-}"
+[[ "$KIND" == daily || "$KIND" == predeploy ]] || { echo "usage: backup daily|predeploy [label]" >&2; exit 2; }
+[[ -z "$LABEL" || "$LABEL" =~ ^[0-9a-f]{1,40}$ ]] || { echo "label must be hex (a commit SHA)" >&2; exit 2; }
+
+BB_HOME="${BB_HOME:-/opt/bb}"
+PROJECT="${BB_PROJECT:-bb}"
+# shellcheck source=/dev/null
+source "$BB_HOME/infra.env"
+: "${BB_BACKUP_BUCKET:?}" "${BB_BACKUP_KEY_ARN:?}"
+
+db="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=db)"
+[[ -n "$db" ]] || { echo "backup: the db container isn't running" >&2; exit 1; }
+
+umask 077
+mkdir -p "$BB_HOME/backups"
+dump="$(mktemp "$BB_HOME/backups/dump.XXXXXX")"
+trap 'rm -f "$dump"' EXIT
+
+docker exec "$db" pg_dump -Fc -U bb_server -d bb_server_production >"$dump"
+[[ -s "$dump" ]] || { echo "backup: empty dump" >&2; exit 1; }
+docker exec -i "$db" pg_restore --list >/dev/null <"$dump" || { echo "backup: dump can't be read back" >&2; exit 1; }
+
+key="$KIND/$(date -u +%Y-%m-%dT%H%M%SZ)${LABEL:+-$LABEL}.dump"
+used_key="$(aws s3api put-object --bucket "$BB_BACKUP_BUCKET" --key "$key" --body "$dump" \
+  --server-side-encryption aws:kms --ssekms-key-id "$BB_BACKUP_KEY_ARN" --bucket-key-enabled \
+  --checksum-algorithm SHA256 --query SSEKMSKeyId --output text)"
+[[ "$used_key" == "$BB_BACKUP_KEY_ARN" ]] || { echo "backup: stored without the backup key" >&2; exit 1; }
+
+echo "backup: uploaded $key ($(wc -c <"$dump" | tr -d ' ') bytes, encrypted with the backup key)"

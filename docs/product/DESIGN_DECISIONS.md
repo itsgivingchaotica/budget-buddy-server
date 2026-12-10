@@ -505,14 +505,15 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ## D-054 — Custom SSM deploy document
 
-**Status:** Approved (owner, 2026-12-09). Amends D-044 (deploys with GitHub OIDC and SSM). Built in INF1 (infrastructure as code, server #82); the image extraction is built in DEP1 (server deploy pipeline, #83).
+**Status:** Approved (owner, 2026-12-09). Amends D-044 (deploys with GitHub OIDC and SSM). Built in INF1 (infrastructure as code, server #82) and DEP1 (server deploy pipeline, #83).
 
 - **Why:** INF1's first draft let the deploy role send `AWS-RunShellScript`, which runs any command as root on the server. A bad or hijacked workflow on `main` could then do anything there.
 - **Decision:** the deploy role (`bb-server-deploy`) can send only one SSM document, `bb-deploy`, and only to the one server.
   - **One parameter:** `sha`, which must match exactly 40 lowercase hex characters (`^[0-9a-f]{40}$`), so no spaces, `;` or `$(…)` can reach the shell.
   - **What it runs:** the `deploy.sh` copied out of the image `bb-app:<sha>`, so each deploy runs the script reviewed and merged with that commit.
-- **Built so far (INF1):** the document, the parameter pattern and the role's permission. Its one step runs `/opt/bb/deploy/deploy.sh <sha>`. **DEP1 builds the extraction:** it adds `deploy.sh` to the image and changes the document's step to copy it out of `bb-app:<sha>` before running it (`UpdateMethod: NewVersion` keeps the document's name).
-- **Checks:** `infra/check_template.py` fails CI if the role can send any other document (including `AWS-RunShellScript`), if the pattern is loosened, or if the document gains a command. DEP1 updates the command check when it changes the step.
+- **Built in INF1:** the document, the parameter pattern and the role's permission.
+- **Built in DEP1 (#83):** the extraction. `deploy/deploy.sh`, `bin/backup` and `compose.production.yaml` are inside `bb-app:<sha>`. The document writes `/opt/bb/infra.env` (image repositories, backup bucket and key, from the stack; nothing secret), pulls `bb-app:<sha>`, copies the three files to `/opt/bb/releases/<sha>/` and runs that `deploy.sh`. `UpdateMethod: NewVersion` keeps the document's name. `bin/test-deploy` runs the document's own script against a local registry in CI.
+- **Checks:** `infra/check_template.py` fails CI if the role can send any other document (including `AWS-RunShellScript`), if the pattern is loosened, if the SHA is used more than once or unquoted, or if the document stops ending with the copied `deploy.sh` or gains downloads, secret reads or tracing.
 - **Trade-off:** changing what a deploy does means changing `deploy.sh` (and, rarely, the document) through a reviewed PR, not only the workflow file.
 - **Rejected:** `AWS-RunShellScript` with the command built in the workflow (any shell command as root).
 

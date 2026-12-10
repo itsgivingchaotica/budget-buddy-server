@@ -9,6 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export BB_IMAGE="bb-server:smoke"
+export BB_CADDY_IMAGE="bb-caddy:smoke"
 export BB_SERVER_DATABASE_PASSWORD="$(openssl rand -hex 16)"
 export SECRET_KEY_BASE="$(openssl rand -hex 64)"
 export ORIGIN_VERIFY_SECRET="$(openssl rand -hex 32)"
@@ -18,6 +19,8 @@ export ORIGIN_SITE="http://origin.smoke.test" # plain HTTP: no certificate in th
 export HTTP_BIND="127.0.0.1:${SMOKE_PORT:-18080}" HTTPS_BIND="127.0.0.1:${SMOKE_TLS_PORT:-18443}"
 export KINDE_ISSUER_URL="https://smoke.kinde.test" KINDE_AUDIENCE="https://api.smoke.test"
 export ANTHROPIC_API_KEY="" MIGRATE_ON_BOOT="false"
+# Well formed but fake: Caddy prints a malformed token in its error (DEP1).
+export CLOUDFLARE_DNS_API_TOKEN="$(openssl rand -hex 20)"
 
 compose() { docker compose --env-file /dev/null -p bb-smoke -f compose.production.yaml "$@"; }
 cleanup() {
@@ -46,6 +49,11 @@ docker build --platform linux/arm64 -t "$BB_IMAGE" .
 check "architecture" "arm64" "$(docker image inspect -f '{{.Architecture}}' "$BB_IMAGE")"
 check "runs as" "rails" "$(docker run --rm --entrypoint whoami "$BB_IMAGE")"
 check "no .env in the image" "absent" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -e .env && echo present || echo absent')"
+# D-054: the server copies these three files out of bb-app:<sha>.
+check "release files in the image" "present" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -x deploy/deploy.sh && test -x bin/backup && test -f compose.production.yaml && echo present || echo missing')"
+check "no Caddy build files in the app image" "absent" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -e deploy/caddy && echo present || echo absent')"
+docker build --platform linux/arm64 -t "$BB_CADDY_IMAGE" deploy/caddy
+check "Caddy has the Cloudflare DNS module" "yes" "$(grep -qx dns.providers.cloudflare <<<"$(docker run --rm "$BB_CADDY_IMAGE" caddy list-modules)" && echo yes || echo no)"
 
 echo "== Start (migrations are a separate step)"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -95,6 +103,7 @@ check "current secret" absent "$(absent "$ORIGIN_VERIFY_SECRET")"
 check "previous secret" absent "$(absent "$ORIGIN_VERIFY_SECRET_PREVIOUS")"
 check "sign-in token" absent "$(absent smoke-token-text)"
 check "database password" absent "$(absent "$BB_SERVER_DATABASE_PASSWORD")"
+check "Cloudflare token" absent "$(absent "$CLOUDFLARE_DNS_API_TOKEN")"
 check "query text in Caddy's logs" absent "$(grep '"logger":"http.log' <<<"$logs" | grep -qF smoke-private-text && echo found || echo absent)"
 check "query text anywhere" absent "$(absent smoke-private-text)"
 

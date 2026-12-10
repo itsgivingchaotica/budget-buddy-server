@@ -1,5 +1,10 @@
 # Caddy: HTTPS for the origin, in front of Puma (D-043). ORIGIN_SITE is the
-# origin's host name.
+# origin's host name. Baked into the bb-caddy image (deploy/caddy/Dockerfile).
+#
+# Certificate (D-052): Let's Encrypt through a DNS check at Cloudflare, so no
+# inbound port has to open. CLOUDFLARE_DNS_API_TOKEN must be well formed: the
+# module prints a malformed token in its error, so deploy.sh checks the format
+# first. A plain http:// site (the smoke test) asks for no certificate.
 #
 # Logs: no request headers at all (they include the X-Origin-Verify secret and
 # sign-in tokens) and no query strings (they can hold personal text). Caddy
@@ -8,6 +13,7 @@
 # to the access log. bin/smoke-production-image checks both.
 {
 	admin off
+	acme_dns cloudflare {env.CLOUDFLARE_DNS_API_TOKEN}
 	log default {
 		output stdout
 		format filter {

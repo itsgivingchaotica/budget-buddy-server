@@ -1,8 +1,11 @@
 # DK2 (production image): the production services, sized for a 1 GiB server
-# (D-042). bin/smoke-production-image runs this file on the Mac and in CI. The
-# deploy pipeline (DEP1) builds on it. For development, use compose.yaml.
+# (D-042). bin/smoke-production-image runs this file on the Mac and in CI. On
+# the server, deploy/deploy.sh (DEP1) runs the copy inside bb-app:<sha>, so
+# each deploy uses the file reviewed with that commit (D-054). For
+# development, use compose.yaml.
 #
-# Values come from an env file outside the repo (D-045).
+# Values come from an env file outside the repo (D-045); the two images come
+# from the deploy (BB_IMAGE, BB_CADDY_IMAGE).
 
 x-logging: &logging
   driver: json-file
@@ -10,7 +13,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:17
+    image: postgres:17.12 # exact version: a deploy never changes it by surprise
     restart: unless-stopped
     command: >-
       postgres -c shared_buffers=64MB -c effective_cache_size=256MB
@@ -56,15 +59,15 @@ services:
     logging: *logging
 
   caddy:
-    image: caddy:2
+    image: ${BB_CADDY_IMAGE:?} # custom build with the Cloudflare DNS module (D-052)
     restart: unless-stopped
     environment:
       ORIGIN_SITE: ${ORIGIN_SITE:?}
+      CLOUDFLARE_DNS_API_TOKEN: ${CLOUDFLARE_DNS_API_TOKEN:?}
     ports:
       - "${HTTP_BIND:-80}:80"
       - "${HTTPS_BIND:-443}:443"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data # certificates
     depends_on:
       - web
