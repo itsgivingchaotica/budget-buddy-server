@@ -137,6 +137,8 @@ One sentence per ID, so docs and messages can be read without cross-referencing.
 | IMP1 | Venmo CSV import | Reads Venmo's export (detected from its header row) into the existing generic import. |
 | IMP2 | Bank CSV import | One bank adapter driven by a small profile per bank (header, columns, date format, sign rule). |
 | IMP3+ | More import sources | PayPal, Cash App and later sources, each its own adapter into the generic import. |
+| SYNC0 | Live sync spike | About half a day: the owner tries Plaid Trial and SimpleFIN Bridge on her own accounts and picks one provider (D-056; the choice becomes D-057). |
+| SYNC1 | Live sync | Connect an account once and new transactions arrive on their own, through the existing import pipeline; access tokens encrypted, never logged (D-056). |
 
 ## Questions (M3)
 

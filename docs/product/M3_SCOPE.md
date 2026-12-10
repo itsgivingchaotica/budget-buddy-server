@@ -171,6 +171,8 @@ flowchart LR
 
 **Importing real exports (Q-42), first in M4:** the importer only accepts the generic format today. Bank accounts and Venmo are both core, so **real use starts once IMP1 and IMP2 are merged** for the banks the owner and testers use.
 
+- **Revised by D-056 (live sync plus raw exports, 2026-12-10):** M4 order is SYNC0 (live sync spike) → SYNC1 (live sync) → IMP1 (Venmo CSV import) → OFX/QFX bank file fallback. OFX replaces IMP2's per-bank CSV profiles as the default bank file path; a CSV profile is added only for a bank with no OFX. The IMP2 notes below stay as history.
+
 - **IMP1 (Venmo CSV import):** one source adapter, detected from the header row.
 - **IMP2 (bank CSV import):** banks mostly differ in small ways (column names, date format, one signed amount column vs separate debit and credit columns, which sign means money out, extra header lines), so IMP2 builds **one bank adapter driven by a small profile per bank**, not code per bank. Each profile is a few lines of data (header signature, column map, date format, sign rule) with synthetic fixtures. The first profiles are the banks named in Q-44; adding a bank later is a profile plus fixtures, in one small PR.
 - **Both adapters** map rows into the existing generic import, so validation, duplicate detection and categorization stay the single place that saves.
