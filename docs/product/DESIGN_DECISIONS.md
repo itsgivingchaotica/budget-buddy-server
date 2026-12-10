@@ -521,15 +521,15 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ## D-056 — Importing without hand-made CSVs: live sync plus raw exports
 
-**Status:** Approved for direction (owner, 2026-12-10). The sync provider is chosen after the M4 spike (SYNC0). **Amends C-1** (CSV import only, no live bank link) and the M4 plan in `M3_SCOPE.md` §7 (IMP2). M3 scope is unchanged.
+**Status:** Approved for direction (owner, 2026-12-10). The sync provider is chosen after the M4 spike (SYNC0). **Amends C-1** (CSV import only, no live bank link) and the M4 plan in `M3_SCOPE.md` §7 (IMP2). M3 scope is unchanged. Issues: SYNC0 #99 · SYNC1 #100 · IMP2 #89, renamed "IMP2 (bank file import: OFX first, CSV fallback)".
 
 - **Why:** the generic CSV (`date`, `description`, `amount`) means renaming columns and fixing signs by hand for every export. For daily use on a phone, that makes the app too tedious.
 - **Rule:** a user never builds or edits a CSV. Every path below feeds the existing import pipeline (validation, duplicate detection, transfer matching, categorization), so that stays the one place that saves rows.
 - **M4 order:**
-  1. **SYNC0 (live sync spike, about half a day):** the owner connects her own accounts through the **Plaid Trial** (free, up to 10 Items, US) and **SimpleFIN Bridge** ($15/year per user, read-only, no developer key). Record which of her banks and Venmo each covers, how far back history goes, and the setup steps for a tester. The owner picks one: that becomes D-057.
-  2. **SYNC1 (live sync):** connect an account once; new transactions arrive on their own (a manual "Refresh" first; scheduled syncing after). Per-user access tokens are encrypted in the database (Rails encrypted attributes) and never logged. PRIV1's note lists the provider.
+  1. **SYNC0 (live sync spike, about half a day), #99:** the owner connects her own accounts through the **Plaid Trial** (free, up to 10 Items, US) and **SimpleFIN Bridge** ($15/year per user, read-only, no developer key). Record which of her banks and Venmo each covers, how far back history goes, and the setup steps for a tester. The owner picks one: that becomes D-057. Coverage is checked without fetching transactions (Plaid's institution search and sign-in screen, SimpleFIN's website); a history-depth check prints counts and earliest/latest dates only. Real fetching starts in SYNC1, on production (D-048).
+  2. **SYNC1 (live sync), #100:** connect an account once; new transactions arrive on their own (a manual "Refresh" first; scheduled syncing after). Per-user access tokens are encrypted in the database (Rails encrypted attributes) and never logged. PRIV1's note lists the provider.
   3. **IMP1 (Venmo CSV import):** reads Venmo's own statement CSV **as downloaded**, unchanged, picked up from the iPhone Share menu or Files. Needed whatever SYNC0 finds, in case the chosen provider doesn't cover Venmo.
-  4. **Bank file fallback:** OFX/QFX ("Quicken") downloads, one standard parser, for any bank the chosen provider misses. This replaces IMP2's bank-by-bank CSV profiles as the default file path; a CSV profile is added only for a bank with no OFX.
+  4. **Bank file fallback (IMP2, #89):** OFX/QFX ("Quicken") downloads, one standard parser, for any bank the chosen provider misses. This replaces IMP2's bank-by-bank CSV profiles as the default file path; a CSV profile is added only for a bank with no OFX.
 - **Rejected for now: screenshots to transactions.** On-device text recognition (no Claude) can read a screenshot, but Venmo's feed shows relative dates ("2d") and cut-off notes, and overlapping screenshots produce duplicates that can't be matched safely. Venmo's own CSV holds exact dates, amounts and IDs. Revisit only if a source has no export and no sync.
 - **Q-44** becomes: which banks and card issuers SYNC0 must cover.
 
