@@ -51,7 +51,7 @@ Running log of product and architecture decisions. Explicit decisions by the pro
 | D-013 | Goals                  | All three types in MVP (upcoming payment, purchase, debt payoff).                                                                                                                                                                                            |
 | D-014 | Success criteria       | <5 min sign-up to approved plan; coach figures match views; zero cross-user access; zero duplicates on re-import.                                                                                                                                            |
 | D-015 | MVP scope              | `claude/MVP_SCOPE.md` approved.                                                                                                                                                                                                                              |
-| C-1   | Constraint             | CSV import only; data-through date on every forecast.                                                                                                                                                                                                        |
+| C-1   | Constraint             | CSV import only; data-through date on every forecast. **Amended by D-056 (2026-12-10): live sync and raw exports in M4.**                                                                                                                                                                                                        |
 
 ---
 
@@ -519,6 +519,22 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-056 — Importing without hand-made CSVs: live sync plus raw exports
+
+**Status:** Approved for direction (owner, 2026-12-10). The sync provider is chosen after the M4 spike (SYNC0). **Amends C-1** (CSV import only, no live bank link) and the M4 plan in `M3_SCOPE.md` §7 (IMP2). M3 scope is unchanged. Issues: SYNC0 #99 · SYNC1 #100 · IMP2 #89, renamed "IMP2 (bank file import: OFX first, CSV fallback)".
+
+- **Why:** the generic CSV (`date`, `description`, `amount`) means renaming columns and fixing signs by hand for every export. For daily use on a phone, that makes the app too tedious.
+- **Rule:** a user never builds or edits a CSV. Every path below feeds the existing import pipeline (validation, duplicate detection, transfer matching, categorization), so that stays the one place that saves rows.
+- **M4 order:**
+  1. **SYNC0 (live sync spike, about half a day), #99:** the owner connects her own accounts through the **Plaid Trial** (free, up to 10 Items, US) and **SimpleFIN Bridge** ($15/year per user, read-only, no developer key). Record which of her banks and Venmo each covers, how far back history goes, and the setup steps for a tester. The owner picks one: that becomes D-057. Coverage is checked without fetching transactions (Plaid's institution search and sign-in screen, SimpleFIN's website); a history-depth check prints counts and earliest/latest dates only. Real fetching starts in SYNC1, on production (D-048).
+  2. **SYNC1 (live sync), #100:** connect an account once; new transactions arrive on their own (a manual "Refresh" first; scheduled syncing after). Per-user access tokens are encrypted in the database (Rails encrypted attributes) and never logged. PRIV1's note lists the provider.
+  3. **IMP1 (Venmo CSV import):** reads Venmo's own statement CSV **as downloaded**, unchanged, picked up from the iPhone Share menu or Files. Needed whatever SYNC0 finds, in case the chosen provider doesn't cover Venmo.
+  4. **Bank file fallback (IMP2, #89):** OFX/QFX ("Quicken") downloads, one standard parser, for any bank the chosen provider misses. This replaces IMP2's bank-by-bank CSV profiles as the default file path; a CSV profile is added only for a bank with no OFX.
+- **Rejected for now: screenshots to transactions.** On-device text recognition (no Claude) can read a screenshot, but Venmo's feed shows relative dates ("2d") and cut-off notes, and overlapping screenshots produce duplicates that can't be matched safely. Venmo's own CSV holds exact dates, amounts and IDs. Revisit only if a source has no export and no sync.
+- **Q-44** becomes: which banks and card issuers SYNC0 must cover.
+
+---
+
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |
@@ -527,6 +543,6 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 | Q-17 | Re-import cadence and nudges                                          | 4     | Open (v1)                                                                                       |
 | Q-34 | Screen-by-screen journey and layouts for each tab                     | 4/6   | Resolved for the MVP: all four tabs, Welcome and onboarding designed; specs approved            |
 | Q-36 | UP1 Expo upgrade: do it in M1 before the new screens, or defer to v1? | 7     | **Resolved 2026-11-25:** SDK 54 in M1 (`7cc9083`); SDK 54 → 58 + Xcode 26.4 and Kinde 2.x in v1 |
-| Q-44 | Which banks and card issuers do the owner and testers use (with each export's header row only)? | M4 | Open: needed for the M4 IMP2 (bank CSV import) spec, not for M3 (`M3_SCOPE.md` §12) |
+| Q-44 | Which banks and card issuers do the owner and testers use? | M4 | Open: since D-056, the list SYNC0 (live sync spike) must cover; header rows needed only for a bank with no sync and no OFX |
 
 Resolved: Q-01–Q-07, Q-09–Q-16, Q-18–Q-33, Q-35 (auth status reported), Q-36, Q-37–Q-43 and Q-45–Q-46 (M3 deploy, answered 2026-12-05 in `M3_SCOPE.md` §12).
