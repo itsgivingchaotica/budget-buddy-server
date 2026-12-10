@@ -94,9 +94,19 @@ def check(template):
     expect(set(content["parameters"]) == {"sha"}
            and content["parameters"]["sha"].get("allowedPattern") == "^[0-9a-f]{40}$",
            "DeployDocument: sha must be exactly 40 hex characters")
-    expect([step["inputs"]["runCommand"] for step in content["mainSteps"]]
-           == [["/opt/bb/deploy/deploy.sh {{ sha }}"]],
-           "DeployDocument: runs deploy.sh <sha> only")
+    steps = content["mainSteps"]
+    commands = steps[0]["inputs"]["runCommand"] if len(steps) == 1 else []
+    script = commands[0].get("Fn::Sub", "") if len(commands) == 1 and isinstance(commands[0], dict) else ""
+    lines = [line.strip() for line in script.splitlines() if line.strip()]
+    # D-054: the SHA is used once, quoted, and only the copied deploy.sh runs.
+    expect(script.count("{{") == 1 and "SHA='{{ sha }}'" in lines,
+           "DeployDocument: the sha parameter is used once, as SHA='{{ sha }}'")
+    expect(lines[:1] == ["set -euo pipefail"] and lines[-1:] == ['exec "$REL/deploy.sh" "$SHA"'],
+           "DeployDocument: stops on any error and ends by running the release's deploy.sh")
+    expect('docker cp "$CID:/rails/deploy/deploy.sh" "$REL/"' in lines,
+           "DeployDocument: deploy.sh comes out of bb-app:<sha>")
+    expect(not any(word in script for word in ("curl ", "wget ", "--with-decryption", "set -x")),
+           "DeployDocument: no downloads, no secret reads, no tracing in the bootstrap")
 
     # --- instance role: pull, read /bb/prod, write-only backups; never read/delete/decrypt
     inst = allowed_actions(role_statements(res, "InstanceRole"))

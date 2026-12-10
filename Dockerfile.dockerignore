@@ -38,8 +38,11 @@
 /.github/
 /.claude/
 /.ruby-lsp/
-/deploy/
-/compose*.yaml
+# The deploy script and production Compose file ARE kept: the server copies
+# them out of bb-app:<sha> (D-054, DEP1).
+/deploy/*
+!/deploy/deploy.sh
+/compose.yaml
 /Dockerfile*
 /*.md
 **/.DS_Store

@@ -1,0 +1,92 @@
+# DEP1 (server deploy pipeline): after CI passes on main, build both arm64
+# images, push them to ECR tagged with the commit SHA, and run the bb-deploy
+# SSM document on the server (D-044, D-054). No stored AWS keys: GitHub's OIDC
+# token is exchanged for the bb-server-deploy role, which only the
+# "production" environment (main only) can assume.
+#
+# Nothing secret is used here. The server's output is printed below, so
+# deploy.sh prints step names only. Its log is public (public repository).
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer merge waits instead of cancelling a running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only a push to main whose CI passed (not pull requests, not failures).
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for an OIDC token
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      APP_REPOSITORY: ${{ vars.ECR_APP_REPOSITORY }}
+      CADDY_REPOSITORY: ${{ vars.ECR_CADDY_REPOSITORY }}
+      INSTANCE_ID: ${{ vars.BB_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }} # exactly the commit CI tested
+
+      - name: Sign in to AWS (OIDC, no keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: bb-deploy-${{ github.run_id }}
+
+      - name: Sign in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Tags can't be overwritten (immutable), so a re-run skips images that
+      # already exist for this SHA.
+      - name: Build and push bb-app:${{ env.SHA }}
+        run: |
+          if aws ecr batch-get-image --repository-name "${APP_REPOSITORY##*/}" --image-ids imageTag="$SHA" \
+               --query 'length(images)' --output text | grep -qx 1; then
+            echo "bb-app:$SHA already in ECR"; exit 0
+          fi
+          docker buildx build --platform linux/arm64 --push --tag "$APP_REPOSITORY:$SHA" \
+            --cache-from type=gha,scope=bb-app --cache-to type=gha,mode=max,scope=bb-app .
+
+      - name: Build and push bb-caddy:${{ env.SHA }}
+        run: |
+          if aws ecr batch-get-image --repository-name "${CADDY_REPOSITORY##*/}" --image-ids imageTag="$SHA" \
+               --query 'length(images)' --output text | grep -qx 1; then
+            echo "bb-caddy:$SHA already in ECR"; exit 0
+          fi
+          docker buildx build --platform linux/arm64 --push --tag "$CADDY_REPOSITORY:$SHA" \
+            --cache-from type=gha,scope=bb-caddy --cache-to type=gha,mode=max,scope=bb-caddy deploy/caddy
+
+      - name: Deploy on the server (bb-deploy, through SSM)
+        run: |
+          command_id="$(aws ssm send-command --document-name bb-deploy --instance-ids "$INSTANCE_ID" \
+            --parameters "sha=$SHA" --comment "deploy ${SHA:0:12}" --query Command.CommandId --output text)"
+          echo "SSM command $command_id"
+          status=Pending
+          for _ in $(seq 1 180); do # up to 15 minutes (the document's own limit)
+            sleep 5
+            status="$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)"
+            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          echo "Result: $status"
+          [ "$status" = Success ]

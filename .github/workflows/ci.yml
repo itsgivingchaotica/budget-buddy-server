@@ -64,6 +64,11 @@ jobs:
       - name: Build and smoke-test the production image
         run: bin/smoke-production-image
 
+      # DEP1: the real deploy path (SSM document, deploy.sh, bin/backup) with a
+      # local registry and a fake `aws`: first deploy, rollback, bad values.
+      - name: Test the deploy script
+        run: bin/test-deploy
+
   # INF1 (infrastructure as code): lint the CloudFormation template and check
   # its security promises. Reads files only; no AWS credentials.
   infra:

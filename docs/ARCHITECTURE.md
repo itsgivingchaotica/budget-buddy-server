@@ -428,13 +428,24 @@ sequenceDiagram
   - The entrypoint clears a stale pid file, and runs `db:prepare` only with `MIGRATE_ON_BOOT=true` (off by default).
   - `production.rb`: `assume_ssl` and `force_ssl` (`/up` not redirected), `config.hosts` from `APP_HOSTS` (required; `/up` exempt), logs to STDOUT, Active Storage `:local`.
   - **`OriginGuard`** (`lib/middleware/origin_guard.rb`, production only, first in the stack, D-051): needs a valid `X-Origin-Verify` secret (current or previous), then sets `REMOTE_ADDR` from `CloudFront-Viewer-Address`; otherwise 403, except `GET /up` from inside the container.
-  - `compose.production.yaml`: Postgres 17 (64 MB shared buffers), the app (one Puma process, 3 threads) and Caddy (`deploy/Caddyfile`; logs without headers or query strings). Only Caddy publishes ports. Not deployed anywhere yet.
-  - `bin/smoke-production-image` builds and checks all of this; CI's `image` job runs it on `ubuntu-24.04-arm`.
+  - `compose.production.yaml`: Postgres 17.12 (exact version; 64 MB shared buffers), the app (one Puma process, 3 threads) and Caddy. Only Caddy publishes ports.
+  - **Caddy (DEP1):** a custom image, `deploy/caddy/Dockerfile` (Caddy 2.11.9 + `caddy-dns/cloudflare` v0.2.4), with `deploy/caddy/Caddyfile` baked in. It gets the origin's Let's Encrypt certificate through Cloudflare DNS (D-052) and logs without headers or query strings.
+  - `bin/smoke-production-image` builds and checks both images; `bin/test-deploy` runs the deploy path (below) against a local registry with a fake `aws`. CI's `image` job runs both on `ubuntu-24.04-arm`.
   - Production database: `bb_server_production`, user `bb_server`, password from `BB_SERVER_DATABASE_PASSWORD` (or `DATABASE_URL`).
   - `cable.yml` production uses Redis, but the `redis` gem isn't installed. ActionCable isn't used, so this has no effect today.
   - Puma: `RAILS_MAX_THREADS` (5), `WEB_CONCURRENCY` (1), `PORT` (3000).
 - **Local development (DK1, 2026-12-05):** `compose.yaml` runs Postgres 17, the development server and the test suite in containers (see the as-built table above). CI config is `.github/workflows/ci.yml` (CI1).
-- **Not present:** hosting or deploy config (Kamal, Fly, Render, Procfile), `config/deploy.yml`.
+- **AWS (INF1, 2026-12-09):** `infra/bb-prod.yaml`, stack `bb-prod` in us-east-2, deployed by the owner. One t4g.micro (Amazon Linux 2023, arm64, encrypted gp3, IMDSv2 hop 1, no key pair) with an Elastic IP; a security group admitting only 443 from CloudFront's origin-facing prefix list; CloudFront for the API (no caching, `X-Origin-Verify`, Host not forwarded); ECR `bb-app` and `bb-caddy`; a versioned backup bucket with SSE-KMS under a customer-managed key; GitHub OIDC and the `bb-server-deploy` and `bb-server-instance` roles. Values: `/bb/prod/*` in Parameter Store (`infra/PARAMETERS.md`). Checks: `infra/check_template.py` + cfn-lint (CI job `infra`).
+- **Deploys (DEP1):** `.github/workflows/deploy.yml` runs after CI passes on `main` (`workflow_run`), in the `production` environment. It builds both images for arm64, pushes them as `:<sha>`, sends the SSM document `bb-deploy` (D-054) and fails if the server reports failure. On the server, the document copies `deploy/deploy.sh`, `bin/backup` and `compose.production.yaml` out of `bb-app:<sha>` into `/opt/bb/releases/<sha>/` and runs `deploy.sh`:
+  1. Parameter Store values go into `/opt/bb/prod.env` (mode 600), after the Cloudflare token's format is checked.
+  2. Both images are pulled.
+  3. `bin/backup predeploy` runs: `pg_dump -Fc`, checked readable, one PUT to S3 with the backup key. It's skipped only when no database volume exists yet.
+  4. `db:prepare` runs in a one-off container. On a new database it loads the schema and the reference seeds (categories and default tags, no users).
+  5. `compose up -d`.
+  6. `/up` is checked inside the app and through Caddy's HTTPS on the origin's name.
+  7. If the check fails, the previous SHA is started again and checked, and the deploy reports failure.
+  - `/opt/bb/current` holds the live SHA; the last 5 releases' files are kept.
+- **Not present:** the nightly backup timer and restore drill (BK1), Kamal, Fly, Render or a Procfile.
 - **Client:** no `eas.json` or other build or release config. ⚠️ Development appears to run through `expo start` only.
 
 ---

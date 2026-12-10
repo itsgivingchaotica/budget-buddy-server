@@ -1,0 +1,217 @@
+#!/bin/bash
+# DEP1 (server deploy pipeline): run the real deploy path on this machine,
+# with no AWS. Used by CI (image job) and by hand.
+#
+# What's real: the bb-deploy document's bootstrap (taken from
+# infra/bb-prod.yaml), deploy/deploy.sh, bin/backup, compose.production.yaml,
+# both images, Postgres, Caddy, a Docker registry (local, standing in for ECR).
+# What's faked: the `aws` command (Parameter Store values and S3 uploads), the
+# certificate (the site is plain http://), and every value.
+#
+# Scenarios:
+#   1. first deploy of A: no backup (no database yet), migrations + seeds, healthy
+#   2. deploy of B whose app never answers /up: pre-deploy backup, then rollback to A
+#   3. a malformed Cloudflare token stops the deploy before Caddy, without printing it
+#   4. a missing parameter stops the deploy and names the parameter
+#   and throughout: no secret value in any output or container log.
+#
+#   bin/test-deploy           # builds the images if bin/smoke-production-image hasn't
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# The document sets HOME=/root; here HOME is an empty folder and the ECR
+# login line is skipped (the local registry needs none), so the test never
+# touches your own Docker logins or keychain. Docker Desktop keeps its engine
+# address under HOME, so pin it first.
+DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
+export DOCKER_HOST
+
+APP_IMAGE="${BB_TEST_APP_IMAGE:-bb-server:smoke}"
+CADDY_IMAGE="${BB_TEST_CADDY_IMAGE:-bb-caddy:smoke}"
+REGISTRY="127.0.0.1:${TEST_REGISTRY_PORT:-5055}"
+export BB_PROJECT="bbdeploytest"
+export HTTP_PORT="${TEST_HTTP_PORT:-18180}"
+export HEALTH_TRIES="${HEALTH_TRIES:-12}"
+
+WORK="$(mktemp -d)"
+export BB_HOME="$WORK/opt-bb"
+STUB="$WORK/stub"
+mkdir -p "$BB_HOME" "$STUB/bin" "$STUB/s3"
+
+failures=0
+check() { # check NAME EXPECTED ACTUAL
+  if [ "$2" == "$3" ]; then echo "  ok    $1 ($3)"; else echo "  FAIL  $1: expected $2, got $3"; failures=$((failures + 1)); fi
+}
+
+cid() { docker ps -q --filter "label=com.docker.compose.project=$BB_PROJECT" --filter "label=com.docker.compose.service=$1"; }
+cleanup() {
+  status=$?
+  # -v: also the containers' unnamed volumes (Caddy's /config, the registry's store)
+  docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT" | xargs -r docker rm -fv >/dev/null 2>&1 || true
+  docker volume ls -q --filter "label=com.docker.compose.project=$BB_PROJECT" | xargs -r docker volume rm >/dev/null 2>&1 || true
+  docker rm -fv bb-test-registry >/dev/null 2>&1 || true
+  docker images -q --filter "reference=$REGISTRY/*" | sort -u | xargs -r docker image rm -f >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$status"
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------- fake values
+rand() { openssl rand -hex "$(($1 / 2))"; } # hex: well formed for every value here
+DB_PASSWORD="$(rand 32)"; SECRET_KEY="$(rand 64)"; VERIFY="$(rand 64)"
+TOKEN="$(rand 40)"; ANTHROPIC="sk-ant-test-$(rand 24)"
+write_params() { # write_params TOKEN [SKIP_NAME]
+  {
+    printf '/bb/prod/BB_SERVER_DATABASE_PASSWORD\t%s\n' "$DB_PASSWORD"
+    printf '/bb/prod/SECRET_KEY_BASE\t%s\n' "$SECRET_KEY"
+    printf '/bb/prod/ORIGIN_VERIFY_SECRET\t%s\n' "$VERIFY"
+    printf '/bb/prod/APP_HOSTS\t%s\n' "origin.deploytest.test"
+    printf '/bb/prod/ORIGIN_SITE\t%s\n' "http://origin.deploytest.test"
+    printf '/bb/prod/CLOUDFLARE_DNS_API_TOKEN\t%s\n' "$1"
+    printf '/bb/prod/KINDE_ISSUER_URL\t%s\n' "https://deploytest.kinde.test"
+    printf '/bb/prod/KINDE_AUDIENCE\t%s\n' "https://api.deploytest.test"
+    printf '/bb/prod/ANTHROPIC_API_KEY\t%s\n' "$ANTHROPIC"
+    printf '/bb/prod/HTTP_BIND\t%s\n' "127.0.0.1:$HTTP_PORT"
+    printf '/bb/prod/HTTPS_BIND\t%s\n' "127.0.0.1:$((HTTP_PORT + 1))"
+  } | grep -v "^/bb/prod/${2:-NONE}"$'\t' >"$STUB/params.tsv"
+}
+
+# The fake `aws`: only the calls the deploy path makes.
+cat >"$STUB/bin/aws" <<'AWS'
+#!/bin/bash
+set -euo pipefail
+case "$1 $2" in
+  "ssm get-parameters-by-path") cat "$STUB/params.tsv" ;;
+  "ecr get-login-password") echo "fake-ecr-password" ;;
+  "s3api put-object")
+    shift 2; key=""; body=""; kms=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --key) key="$2"; shift ;; --body) body="$2"; shift ;; --ssekms-key-id) kms="$2"; shift ;; esac
+      shift
+    done
+    mkdir -p "$STUB/s3/$(dirname "$key")"; cp "$body" "$STUB/s3/$key"; echo "$kms" ;;
+  *) echo "fake aws: unexpected call: $*" >&2; exit 1 ;;
+esac
+AWS
+chmod +x "$STUB/bin/aws"
+export STUB PATH="$STUB/bin:$PATH"
+
+# ---------------------------------------------------------------- images
+echo "== Images and a local registry (stands in for ECR)"
+docker image inspect "$APP_IMAGE" >/dev/null 2>&1 || docker build --platform linux/arm64 -t "$APP_IMAGE" .
+docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1 || docker build --platform linux/arm64 -t "$CADDY_IMAGE" deploy/caddy
+docker rm -f bb-test-registry >/dev/null 2>&1 || true
+docker run -d --name bb-test-registry -p "$REGISTRY:5000" registry:2 >/dev/null
+for _ in $(seq 1 20); do curl -fs "http://$REGISTRY/v2/" >/dev/null && break; sleep 1; done
+
+SHA_A="$(printf 'a%.0s' {1..40})"
+SHA_B="$(printf 'b%.0s' {1..40})"
+SHA_C="$(printf 'c%.0s' {1..40})"
+push() { docker tag "$1" "$2" && docker push --quiet "$2" >/dev/null; }
+push "$APP_IMAGE" "$REGISTRY/bb-app:$SHA_A"
+push "$CADDY_IMAGE" "$REGISTRY/bb-caddy:$SHA_A"
+# B: the same code, but the app process never starts, so /up never answers.
+printf 'FROM %s\nCMD ["sleep", "infinity"]\n' "$REGISTRY/bb-app:$SHA_A" | docker build -q -t "$REGISTRY/bb-app:$SHA_B" - >/dev/null
+docker push --quiet "$REGISTRY/bb-app:$SHA_B" >/dev/null
+push "$CADDY_IMAGE" "$REGISTRY/bb-caddy:$SHA_B"
+# C: the app is fine, but Caddy never starts: only the HTTPS half of the check fails.
+push "$APP_IMAGE" "$REGISTRY/bb-app:$SHA_C"
+printf 'FROM %s\nCMD ["sleep", "infinity"]\n' "$REGISTRY/bb-caddy:$SHA_A" | docker build -q -t "$REGISTRY/bb-caddy:$SHA_C" - >/dev/null
+docker push --quiet "$REGISTRY/bb-caddy:$SHA_C" >/dev/null
+
+# ---------------------------------------------------------------- bootstrap
+# The bb-deploy document's script, exactly as in the template, with this
+# machine's values in place of CloudFormation's.
+BOOTSTRAP="$WORK/bootstrap.sh"
+python3 - "$BOOTSTRAP" <<'PY'
+import sys
+lines = open("infra/bb-prod.yaml").read().split("\n")
+start = next(i for i, l in enumerate(lines) if l.strip() == "- !Sub |") + 1
+indent = len(lines[start]) - len(lines[start].lstrip())
+body = []
+for l in lines[start:]:
+    if l.strip() and len(l) - len(l.lstrip()) < indent:
+        break
+    body.append(l[indent:])
+open(sys.argv[1], "w").write("\n".join(body).rstrip() + "\n")
+PY
+run_document() { # run_document SHA: the document, as SSM would run it
+  sed -e "s|\${AppRepository.RepositoryUri}|$REGISTRY/bb-app|g" \
+      -e "s|\${CaddyRepository.RepositoryUri}|$REGISTRY/bb-caddy|g" \
+      -e "s|\${BackupBucket}|bb-test-backups|g" \
+      -e "s|\${BackupKey.Arn}|arn:aws:kms:us-east-2:000000000000:key/test|g" \
+      -e "s|\${AWS::Region}|us-east-2|g" \
+      -e "s|/opt/bb|$BB_HOME|g" \
+      -e "s|export HOME=/root|export HOME=$WORK/home|" \
+      -e "s|^aws ecr get-login-password .*|: no docker login: the local registry needs none|" \
+      -e "s|{{ sha }}|$1|g" "$BOOTSTRAP" >"$WORK/run.sh"
+  bash "$WORK/run.sh"
+}
+
+OUT="$WORK/all-output.log"
+deploy() { # deploy SHA: exit status; output kept for the secret check
+  local status=0
+  run_document "$1" >"$WORK/last.log" 2>&1 || status=$?
+  cat "$WORK/last.log" >>"$OUT"
+  echo "$status"
+}
+in_db() { docker exec "$(cid db)" psql -U bb_server -d bb_server_production -Atc "$1"; }
+running_image() { docker inspect -f '{{.Config.Image}}' "$(cid web)"; }
+via_caddy() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Host: origin.deploytest.test" -H "X-Origin-Verify: $VERIFY" "http://127.0.0.1:$HTTP_PORT/up" || true; }
+
+# ---------------------------------------------------------------- scenarios
+echo "== 1. First deploy (A)"
+write_params "$TOKEN"
+check "deploy A succeeds" 0 "$(deploy "$SHA_A")"
+# shellcheck disable=SC2016 # a literal ${ is what's being looked for
+check "no CloudFormation placeholders left in the document" 0 "$(grep -c '\${[A-Za-z]*[.:]' "$WORK/run.sh" || true)"
+check "says there was no database to back up" yes "$(grep -q 'no database yet' "$WORK/last.log" && echo yes || echo no)"
+check "no backup uploaded" 0 "$(find "$STUB/s3" -type f | wc -l | tr -d ' ')"
+check "current release" "$SHA_A" "$(cat "$BB_HOME/current")"
+check "env file is private" 600 "$(stat -c %a "$BB_HOME/prod.env" 2>/dev/null || stat -f %Lp "$BB_HOME/prod.env")"
+check "categories seeded" 24 "$(in_db 'select count(*) from categories')"
+check "no users (no demo data in production)" 0 "$(in_db 'select count(*) from users')"
+check "/up through Caddy" 200 "$(via_caddy)"
+check "no temporary secret files left" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
+
+echo "== 2. Broken deploy (B) rolls back to A"
+check "deploy B fails" 1 "$(deploy "$SHA_B")"
+check "pre-deploy backup uploaded" 1 "$(find "$STUB/s3/predeploy" -name "*-${SHA_B:0:12}.dump" | wc -l | tr -d ' ')"
+dump="$(find "$STUB/s3/predeploy" -name '*.dump' | head -1)"
+check "backup is a readable dump" yes "$(docker exec -i "$(cid db)" pg_restore --list <"$dump" >/dev/null 2>&1 && echo yes || echo no)"
+check "says it rolled back to A, healthy" yes "$(grep -q "rolled back to ${SHA_A:0:12}, which is healthy" "$WORK/last.log" && echo yes || echo no)"
+check "A is running again" "$REGISTRY/bb-app:$SHA_A" "$(running_image)"
+check "current release still A" "$SHA_A" "$(cat "$BB_HOME/current")"
+check "/up through Caddy after rollback" 200 "$(via_caddy)"
+
+echo "== 2b. Caddy fails, the app doesn't: rolls back to A"
+check "deploy C fails" 1 "$(deploy "$SHA_C")"
+check "says it rolled back to A, healthy" yes "$(grep -q "rolled back to ${SHA_A:0:12}, which is healthy" "$WORK/last.log" && echo yes || echo no)"
+check "A's Caddy is running again" "$REGISTRY/bb-caddy:$SHA_A" "$(docker inspect -f '{{.Config.Image}}' "$(cid caddy)")"
+check "current release still A" "$SHA_A" "$(cat "$BB_HOME/current")"
+
+echo "== 3. Malformed Cloudflare token"
+BAD_TOKEN="bad token $(rand 12)"
+write_params "$BAD_TOKEN"
+check "deploy stops" 1 "$(deploy "$SHA_A")"
+check "says why, without the value" yes "$(grep -q "doesn't look like a Cloudflare token (value not shown)" "$WORK/last.log" && echo yes || echo no)"
+check "A still running" "$REGISTRY/bb-app:$SHA_A" "$(running_image)"
+
+echo "== 4. Missing parameter"
+write_params "$TOKEN" KINDE_AUDIENCE
+check "deploy stops" 1 "$(deploy "$SHA_A")"
+check "names the parameter" yes "$(grep -q '/bb/prod/KINDE_AUDIENCE is missing' "$WORK/last.log" && echo yes || echo no)"
+check "no temporary secret files left after failures" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
+
+echo "== No secret in any output or log"
+for c in $(docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT"); do docker logs "$c" >>"$OUT" 2>&1 || true; done
+absent() { grep -qF -- "$1" "$OUT" && echo found || echo absent; }
+check "database password" absent "$(absent "$DB_PASSWORD")"
+check "secret key base" absent "$(absent "$SECRET_KEY")"
+check "origin secret" absent "$(absent "$VERIFY")"
+check "Cloudflare token" absent "$(absent "$TOKEN")"
+check "malformed Cloudflare token" absent "$(absent "$BAD_TOKEN")"
+check "Anthropic key" absent "$(absent "$ANTHROPIC")"
+
+if [ "$failures" -gt 0 ]; then echo "--- last deploy output"; cat "$WORK/last.log"; echo "$failures check(s) failed"; exit 1; fi
+echo "All deploy checks passed"
