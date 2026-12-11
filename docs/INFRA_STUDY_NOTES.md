@@ -366,7 +366,13 @@ All on 2026-12-10, from `bb-server/` on the Mac, signed in with `aws login`. The
 
 ### Commands the owner ran
 
-*(Filled in after the first nightly backup and drill: the backup check, the two refusals and the drill.)*
+All on 2026-12-10 and 2026-12-11, on the Mac, signed in with `aws login`. The full commands are in `infra/README.md`.
+
+1. **Before the merge:** `aws ssm send-command` (read-only) showed that `flock` is on the server and that its `systemd-analyze` reads the timer as 08:00 UTC, which is 3:00 AM in New York.
+2. **First nightly backup:** `aws s3api list-objects-v2` found `daily/2026-12-11T080013Z.dump`, so the timer ran by itself. `aws s3api head-object` showed `aws:kms` and 90,567 bytes, and its key matched the stack's `BackupKeyArn` (`same key`).
+3. **The two refusals:** the server tried `get-object` and `delete-object` on that backup with its own role. Both got `AccessDenied` ("no identity-based policy allows" the action).
+4. **First restore drill:** `aws s3 presign … | pbcopy`, `aws ssm start-session`, then `sudo /opt/bb/live/restore-drill`: `PASS: daily/2026-12-11T080013Z.dump restored; 22 tables, row counts and checksums match`.
+   - The first try stopped at `start-session` with `Invalid length for parameter Target, value: 0`: `$INSTANCE` was empty. **Lesson:** shell variables belong to one terminal window. The runbook's drill block now loads them again and stops if one is missing.
 
 ### Interview questions (with short model answers)
 
