@@ -1,0 +1,15 @@
+# BK1 (encrypted backups and restore drill): one nightly backup, started by
+# bb-backup.timer. Installed by deploy.sh from the live release.
+# /opt/bb/live points at the live release's files (deploy.sh moves it only
+# after a healthy deploy). flock waits while a deploy holds /opt/bb/.lock, so
+# a backup never runs in the middle of a deploy, and the other way round.
+[Unit]
+Description=Budget Buddy nightly database backup (BK1)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/usr/bin/flock --wait 1800 /opt/bb/.lock /opt/bb/live/backup daily
+Nice=10

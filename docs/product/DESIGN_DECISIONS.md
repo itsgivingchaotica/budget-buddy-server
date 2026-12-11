@@ -415,6 +415,10 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 - Encrypted EBS; `pg_dump -Fc` nightly and before every deploy to a versioned, private bucket with SSE-KMS (customer-managed key), expiring after 30 days. The instance can write backups but not read, decrypt or delete them.
 - `bin/restore-drill` runs on the instance into a throwaway container and prints pass/fail only; real data never reaches a laptop. Once in M3, then monthly, logged in `PROGRESS.md`.
+- **Amended 2026-12-10 (owner; BK1 (encrypted backups and restore drill), #84): the drill checks against a manifest taken with the dump, not against live production.** Production keeps changing after a backup, so a live comparison would fail for harmless reasons.
+  - `bin/backup` exports one Postgres snapshot and uses it for both `pg_dump --snapshot` and a manifest: each table's row count and checksum, with nothing else. The checksum session is fixed (UTC, ISO dates, `extra_float_digits=3`), and the restore uses the same pinned Postgres 17 image, so the text forms match.
+  - The manifest is kept on the server (root only) **and uploaded next to the dump** with the same encryption, so a restore onto a new server can be verified too.
+  - The drill reads the presigned link from a hidden prompt and refuses any other bucket. The throwaway container has no network. It prints `PASS`/`FAIL`, the backup's name and table names at most, and always cleans up.
 
 ---
 

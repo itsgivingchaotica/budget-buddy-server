@@ -15,6 +15,11 @@
 #   5. docker compose up -d
 #   6. /up check, inside the app and through Caddy's HTTPS
 #   7. failed check -> roll back to the previous SHA, and fail
+#   8. healthy -> $BB_HOME/live points at this release; the nightly backup
+#      timer (BK1) is installed from it
+#
+# Holds $BB_HOME/.lock throughout; the nightly backup waits for the same lock,
+# so the two never overlap.
 #
 # Prints step names and outcomes only: no parameter values, ever (the output
 # reaches the public Actions log). Never add `set -x`.
@@ -30,6 +35,8 @@ PROJECT="${BB_PROJECT:-bb}"
 REQUIRED=(BB_SERVER_DATABASE_PASSWORD SECRET_KEY_BASE ORIGIN_VERIFY_SECRET APP_HOSTS ORIGIN_SITE
           CLOUDFLARE_DNS_API_TOKEN KINDE_ISSUER_URL KINDE_AUDIENCE ANTHROPIC_API_KEY)
 HEALTH_TRIES="${HEALTH_TRIES:-36}" # x 5 s = 3 minutes (a first certificate can take a while)
+LOCK_WAIT="${BB_LOCK_WAIT:-600}"   # seconds to wait for a running backup
+SYSTEMD_DIR="${BB_SYSTEMD_DIR:-/etc/systemd/system}"
 
 log() { echo "[deploy $(date -u +%H:%M:%S)] $*"; }
 fail() { log "FAILED: $*"; exit 1; }
@@ -135,7 +142,35 @@ roll_back() { # roll_back REASON
   fail "$reason; rolled back to ${previous:0:12}, which is NOT healthy either: check with Session Manager"
 }
 
+# ---------------------------------------------------------------- extras
+# Files this release needs besides the three the document copies: the restore
+# drill and the backup timer's units (BK1). Copied from the same image.
+copy_release_extras() {
+  local rel="$BB_HOME/releases/$SHA" cid status=0
+  cid="$(docker create "$BB_APP_REPO:$SHA")"
+  docker cp "$cid:/rails/bin/restore-drill" "$rel/" >/dev/null &&
+    docker cp "$cid:/rails/deploy/systemd" "$rel/systemd" >/dev/null || status=$?
+  docker rm "$cid" >/dev/null
+  return "$status"
+}
+
+# ---------------------------------------------------------------- 8. timer
+install_backup_timer() {
+  local unit changed=""
+  for unit in bb-backup.service bb-backup.timer; do
+    if ! cmp -s "$BB_HOME/live/systemd/$unit" "$SYSTEMD_DIR/$unit"; then
+      install -m 644 "$BB_HOME/live/systemd/$unit" "$SYSTEMD_DIR/$unit" || return 1
+      changed=1
+    fi
+  done
+  if [[ -n "$changed" ]]; then systemctl daemon-reload || return 1; fi
+  systemctl enable --now bb-backup.timer >/dev/null 2>&1
+}
+
 # ---------------------------------------------------------------- main
+exec 9>"$BB_HOME/.lock"
+flock --wait "$LOCK_WAIT" 9 || fail "a backup or another deploy is still running; try again later"
+
 log "deploying ${SHA:0:12}"
 [[ -f "$BB_HOME/releases/$SHA/compose.production.yaml" ]] || fail "release files for ${SHA:0:12} are missing"
 
@@ -144,6 +179,7 @@ check_token_format
 
 log "pulling images"
 compose_for "$SHA" pull --quiet
+copy_release_extras || fail "couldn't copy the restore drill and timer out of bb-app:${SHA:0:12}"
 
 if docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1; then
   log "pre-deploy backup"
@@ -166,13 +202,23 @@ if ! wait_healthy "$SHA"; then
 fi
 
 echo "$SHA" >"$CURRENT_FILE"
+ln -sfn "releases/$SHA" "$BB_HOME/live"
 log "live: ${SHA:0:12}"
+install_backup_timer || fail "${SHA:0:12} is live, but the nightly backup timer couldn't be installed"
+log "nightly backup timer installed (3:00 AM New York time)"
 
-# Keep the last 5 releases' files (ECR keeps the last 5 images); remove
-# images no container uses. A rollback pulls its images again.
+# Keep the last 5 releases' files (ECR keeps the last 5 images); remove older
+# releases' images. A rollback pulls its images again.
 # shellcheck disable=SC2012 # release folders are always 40-character SHAs
 ls -1t "$BB_HOME/releases" | tail -n +6 | while read -r old; do
   if [[ "$old" =~ ^[0-9a-f]{40}$ ]]; then rm -rf "${BB_HOME:?}/releases/$old"; fi
 done
-docker image prune -af >/dev/null
+# Only our two repositories, never other images on the machine (bin/test-deploy
+# runs this on a developer's own Docker). `rm` without -f refuses images in use.
+docker images --format '{{.Repository}}:{{.Tag}}' | while read -r ref; do
+  case "$ref" in
+    "$BB_APP_REPO:$SHA" | "$BB_CADDY_REPO:$SHA") ;;
+    "$BB_APP_REPO:"* | "$BB_CADDY_REPO:"*) docker image rm "$ref" >/dev/null 2>&1 || true ;;
+  esac
+done
 log "done"

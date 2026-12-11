@@ -50,7 +50,7 @@ check "architecture" "arm64" "$(docker image inspect -f '{{.Architecture}}' "$BB
 check "runs as" "rails" "$(docker run --rm --entrypoint whoami "$BB_IMAGE")"
 check "no .env in the image" "absent" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -e .env && echo present || echo absent')"
 # D-054: the server copies these three files out of bb-app:<sha>.
-check "release files in the image" "present" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -x deploy/deploy.sh && test -x bin/backup && test -f compose.production.yaml && echo present || echo missing')"
+check "release files in the image" "present" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -x deploy/deploy.sh && test -x bin/backup && test -x bin/restore-drill && test -f deploy/systemd/bb-backup.service && test -f deploy/systemd/bb-backup.timer && test -f compose.production.yaml && echo present || echo missing')"
 check "no Caddy build files in the app image" "absent" "$(docker run --rm --entrypoint sh "$BB_IMAGE" -c 'test -e deploy/caddy && echo present || echo absent')"
 docker build --platform linux/arm64 -t "$BB_CADDY_IMAGE" deploy/caddy
 check "Caddy has the Cloudflare DNS module" "yes" "$(grep -qx dns.providers.cloudflare <<<"$(docker run --rm "$BB_CADDY_IMAGE" caddy list-modules)" && echo yes || echo no)"
