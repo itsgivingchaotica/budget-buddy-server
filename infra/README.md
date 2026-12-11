@@ -320,7 +320,15 @@ print "$KEY"
 aws s3api head-object --bucket "$BUCKET" --key "$KEY" --query '[ServerSideEncryption, SSEKMSKeyId, ContentLength]' --output text
 ```
 
-**Success:** `aws:kms`, the backup key's ARN (ending in the key ID from the stack outputs) and a size in bytes.
+**Success:** `aws:kms`, a key ARN and a size in bytes. Then check that it's our backup key:
+
+```bash
+WANT=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='BackupKeyArn'].OutputValue" --output text)
+GOT=$(aws s3api head-object --bucket "$BUCKET" --key "$KEY" --query SSEKMSKeyId --output text)
+[ -n "$WANT" ] && [ "$GOT" = "$WANT" ] && print "same key" || print "DIFFERENT KEY"
+```
+
+**Success:** `same key`.
 
 ### Show the server can't read or delete it
 
@@ -346,19 +354,22 @@ aws ssm get-command-invocation --command-id "$C" --instance-id "$INSTANCE" --que
 brew install --cask session-manager-plugin
 ```
 
-**2. Make the link and copy it straight to the clipboard.** It's never shown. It lets anyone holding it download that backup for 5 minutes, so paste it only at the drill's prompt:
+**2. Copy the link and open a shell on the server, in one go.** The link is never shown. It lets anyone holding it download that backup for 5 minutes, so paste it only at the drill's prompt. Values set in one terminal window don't exist in another, so this block loads them again and stops if one is missing:
 
 ```bash
-aws s3 presign "s3://$BUCKET/$KEY" --expires-in 300 | pbcopy && echo "link copied (valid 5 minutes)"
+export AWS_REGION=us-east-2 AWS_PAGER=""
+INSTANCE=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)
+BUCKET=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='BackupBucketName'].OutputValue" --output text)
+KEY=$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix daily/ --query "sort_by(Contents[?ends_with(Key, '.dump')], &LastModified)[-1].Key" --output text)
+if [ -n "$INSTANCE" ] && [ -n "$BUCKET" ] && [ -n "$KEY" ] && [ "$KEY" != None ]; then
+  aws s3 presign "s3://$BUCKET/$KEY" --expires-in 300 | pbcopy; echo "link copied (valid 5 minutes)"
+  aws ssm start-session --target "$INSTANCE"
+else echo "VALUES MISSING: run aws login, then paste this block again"; fi
 ```
 
-**3. Open a shell on the server and run the drill** (within the 5 minutes):
+**Success:** `link copied (valid 5 minutes)`, `Starting session with SessionId…`, then the server's prompt.
 
-```bash
-aws ssm start-session --target "$INSTANCE"
-```
-
-In the server's shell:
+**3. Run the drill** (within the 5 minutes). Type this instead of copying it, because copying would replace the link on the clipboard:
 
 ```bash
 sudo /opt/bb/live/restore-drill
@@ -366,7 +377,7 @@ sudo /opt/bb/live/restore-drill
 
 At `Paste the presigned link (hidden)`, press Cmd+V, then Return. Nothing appears while you paste; that's expected.
 
-**Success:** `restore drill: checking daily/….dump`, then `restore drill: PASS: daily/….dump restored; N tables, row counts and checksums match`. Type `exit` to leave the server. If the link expired, make a new one (step 2) and run the drill again.
+**Success:** `restore drill: checking daily/….dump`, then `restore drill: PASS: daily/….dump restored; N tables, row counts and checksums match`. Type `exit` to leave the server. If the link expired, repeat steps 2 and 3.
 
 **4. Record it** in `docs/PROGRESS.md`: the date, the backup's name, PASS or FAIL. Nothing else.
 

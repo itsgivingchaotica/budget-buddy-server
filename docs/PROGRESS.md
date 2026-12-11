@@ -1723,7 +1723,7 @@ So the phone was already signed out of Kinde locally, while the app kept its use
   - The mutation runs filled the Mac's disk; cleaned up (only the Builder's test images, build cache and today's unnamed volumes), and the harness now deletes each image.
 
 
-### BK1 (encrypted backups and restore drill): #84 — built and approved, PR next; first nightly backup and drill after the deploy (2026-12-10, handoff #10)
+### BK1 (encrypted backups and restore drill): #84 — ✅ live, first drill passed (PR #103, 2026-12-11, handoff #10)
 - **Design (owner, 2026-12-10; D-046 amended):** the drill compares a restored backup with a **manifest taken from the same Postgres snapshot as the dump**, not with live production. Owner's additions: the manifest is also uploaded to S3 next to the dump (same SSE-KMS); fixed checksum session settings and the same pinned Postgres image; the drill names the backup it checked.
 - **Files:**
   - `bin/backup`: one psql session exports a snapshot; `pg_dump --snapshot` and the manifest (row count + md5 per table) both read it. Uploads `.dump` and `.manifest.tsv`; keeps the manifest in `/opt/bb/backups/manifests/` (root only, 35 days). Postgres errors are summarised, never printed (they can quote rows).
@@ -1740,4 +1740,12 @@ So the phone was already signed out of Kinde locally, while the app kept its use
 - **Mutation checks: 17/17 caught.** The first runs missed 2, both test gaps, now closed: the dump and manifest taken from different moments, and the checksum's time zone not fixed (Rails' dates carry no time zone, so the test adds a table whose dates do). Not mutated: the deploy lock, which only runs on Linux (CI).
 - **Server check (owner, read-only, 2026-12-10):** `/usr/bin/flock` is present, and the server's `systemd-analyze` reads the timer's schedule as `Fri 2026-12-11 08:00:00 UTC` (3:00 AM New York).
 - **Understanding check:** answered by the owner on 2026-12-10 (second try on where the drill gets the backup and what a drill proves).
-- **Still to do after the merge:** last night's object and its key, the two refusals, and the first drill on the server (`infra/README.md`).
+- **Live (2026-12-10):** PR #103 deployed itself in about 9 minutes; the deploy installed the nightly timer.
+- **First nightly backup (2026-12-11, 3:00 AM New York):** `daily/2026-12-11T080013Z.dump`, encrypted with the stack's backup key (checked by the owner).
+- **Refusals (owner, 2026-12-11):** the server was denied `s3:GetObject` and `s3:DeleteObject` on that backup. Decrypt is shown by the role and key policies and CI's template check, not by a live attempt.
+- **Restore drill log** (monthly from here):
+
+  | Date | Backup | Result |
+  |---|---|---|
+  | 2026-12-11 | `daily/2026-12-11T080013Z.dump` | PASS (22 tables) |
+
