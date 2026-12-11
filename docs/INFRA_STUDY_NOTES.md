@@ -332,3 +332,55 @@ All on 2026-12-10, from `bb-server/` on the Mac, signed in with `aws login`. The
 
 5. **What's your recovery point, and how did you choose it?**
    At worst, the last nightly backup or the last deploy's backup, whichever is newer: up to a day of changes. RDS point-in-time recovery would shrink that to minutes but costs about $12/month more. With a few users who can re-import their CSV exports, a day was an acceptable trade.
+
+## BK1 — Encrypted backups and restore drill (#84)
+
+### The concept in plain words
+
+- **A backup you've never restored is a hope, not a backup.** Dumps can be empty, cut short, missing tables, or encrypted with a key nobody can use. A **restore drill** takes a real backup, restores it somewhere safe, and checks the result.
+- **RPO and RTO.** The *recovery point objective* is how much recent data you could lose (here: up to a day, or since the last deploy). The *recovery time objective* is how long getting back takes (here: about an hour by hand: new server, restore, deploy).
+- **A snapshot** in Postgres is a frozen view of the database at one moment. Two programs can share one: whatever they read, they read as of that moment, even while users keep writing.
+- **Write-only backups.** The server can put new backups into the bucket, but can't read, list, decrypt or delete them. If someone broke into the server, they couldn't download the history or wipe it.
+
+### How Budget Buddy uses it
+
+- **Every night at 3:00 AM New York time**, a systemd timer runs `bin/backup daily`. Deploys run `bin/backup predeploy` before migrations. Each backup is two files in S3, both encrypted with our KMS key:
+  - the dump (`pg_dump` custom format);
+  - its **manifest**: every table's row count and a checksum of its rows. The manifest has numbers and table names only, never data.
+- **Dump and manifest come from the same snapshot.** One psql session opens a read-only transaction and exports its snapshot; `pg_dump --snapshot` and the checksum query both use it. So the manifest describes exactly what's in the dump, even if someone was using the app at 3:00 AM.
+- **Fixed session settings for the checksums** (UTC, ISO dates, `extra_float_digits=3`): the checksum is taken over each row's text, and that text depends on settings like the time zone. Fixing them on both sides, with the same Postgres image, means the same data gives the same checksum.
+- **The drill** runs on the server, because real data must not reach the Mac (D-048):
+  1. On the Mac, the owner presigns the backup: a link that works for 5 minutes, signed with the owner's own permission to read it, and copies it to the clipboard without showing it.
+  2. In a Session Manager shell, `sudo /opt/bb/live/restore-drill` asks for the link at a hidden prompt.
+  3. It downloads the dump onto the server and checks its SHA-256 against the manifest.
+  4. It restores it into a throwaway Postgres container with no network, recomputes the manifest and compares.
+  5. It prints `PASS` or `FAIL` and the backup's name, then removes the container and file.
+- **The timer and the deploy share a lock** (`/opt/bb/.lock`), so a backup never runs halfway through a deploy.
+
+### The trade-off and its alternative
+
+- **Compare against live production (rejected).** Simpler, but production changes after a backup, so the drill would fail for harmless reasons. The manifest is taken at the same instant instead.
+- **EBS snapshots instead of `pg_dump`.** AWS can snapshot the whole disk on a schedule. That's quick to restore, but it captures the disk mid-write (Postgres recovers, usually), it's tied to this one server's layout, and it doesn't prove the database itself is readable. A logical dump plus a drill proves more for our size.
+- **RDS with point-in-time recovery** would shrink the recovery point to minutes, at about $12/month more (D-042).
+- **The checksum query reads every row into memory**, table by table. Fine for a few users; for large tables it would need hashing in chunks.
+
+### Commands the owner ran
+
+*(Filled in after the first nightly backup and drill: the backup check, the two refusals and the drill.)*
+
+### Interview questions (with short model answers)
+
+1. **How do you know your backups work?**
+   We restore one on a schedule. The drill restores a real backup into a throwaway database and compares every table's row count and checksum with a manifest taken when the backup was made. It ran once at launch and then runs monthly, and each result is logged.
+
+2. **Why can't the server read its own backups, and how do you restore then?**
+   So a break-in can't download or delete the backup history. The server's role can only put new objects and ask KMS for a data key to encrypt them. To restore, the owner, who can decrypt, makes a 5-minute presigned link, and the server downloads that one backup with it.
+
+3. **Why take the manifest from the same snapshot as the dump?**
+   Otherwise rows written between the dump and the count would make a good backup look broken, or hide a bad one. A Postgres snapshot gives both reads the same frozen view.
+
+4. **What is envelope encryption, and where does it appear here?**
+   KMS gives S3 a data key to encrypt the object, and that data key is itself encrypted under our KMS key and stored with the object. Reading it means asking KMS to decrypt the data key, which the server's role isn't allowed to do.
+
+5. **What would you change if the database grew a lot?**
+   Hash big tables in chunks instead of in one string, stream the restore instead of downloading first, maybe add WAL archiving or RDS for a shorter recovery point, and alert when a nightly backup is missing.

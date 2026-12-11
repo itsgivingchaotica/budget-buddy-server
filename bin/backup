@@ -1,18 +1,56 @@
 #!/bin/bash
-# DEP1 (server deploy pipeline): back up the production database to S3.
+# DEP1 (server deploy pipeline) and BK1 (encrypted backups and restore drill):
+# back up the production database to S3.
 #
 #   backup predeploy <label>   # deploy.sh, before migrations (D-044)
 #   backup daily               # nightly systemd timer (BK1)
+#   backup manifest-sql        # prints the manifest query (used by restore-drill)
 #
-# pg_dump (custom format) from the running db container → checked with
-# pg_restore --list → one PUT to the backup bucket under daily/ or predeploy/,
-# encrypted with the backup KMS key (D-046). The server can write backups but
-# never read, list, delete or decrypt them (INF1). One PUT, not a multipart
-# upload: multipart with SSE-KMS needs kms:Decrypt, which the server lacks.
-# Prints the object key and size only.
+# One Postgres snapshot is used for both the dump and its manifest (D-046,
+# amended 2026-12-10): a psql session opens a read-only transaction, exports
+# its snapshot, runs pg_dump --snapshot inside the db container, then lists
+# each table's row count and checksum from that same snapshot. The restore
+# drill later compares a restored copy against this manifest, not against
+# live production, which keeps changing.
+#
+# Uploads (one PUT each, encrypted with the backup KMS key):
+#   <kind>/<UTC stamp>[-label].dump            pg_dump custom format
+#   <kind>/<UTC stamp>[-label].manifest.tsv    table, rows, md5; nothing else
+# The manifest is also kept on the server (root only) for the drill.
+# The server can write backups but never read, list, delete or decrypt them
+# (INF1). One PUT, not a multipart upload: multipart with SSE-KMS needs
+# kms:Decrypt, which the server lacks.
+#
+# Prints the object names and sizes only. psql and pg_dump errors are
+# summarised, never printed: Postgres error messages can quote row data.
 set -euo pipefail
 
+# Fixed session settings, so every row's text form (and so its checksum) is
+# the same on the server and in the drill's container: dates, times, floats.
+manifest_sql() {
+  cat <<'SQL'
+SET TimeZone = 'UTC';
+SET DateStyle = 'ISO, MDY';
+SET IntervalStyle = 'postgres';
+SET extra_float_digits = 3;
+SET bytea_output = 'hex';
+SQL
+}
+manifest_query() {
+  # One line per table: name, row count, md5 of all rows' text sorted
+  # byte-wise (COLLATE "C"), so the order doesn't depend on the locale.
+  cat <<'SQL'
+SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text COLLATE "C"), '''')) FROM %I.%I t',
+              c.relname, n.nspname, c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'r' AND n.nspname = 'public'
+ORDER BY c.relname COLLATE "C"
+\gexec
+SQL
+}
+
 KIND="${1:-}"; LABEL="${2:-}"
+if [[ "$KIND" == manifest-sql ]]; then manifest_sql; manifest_query; exit 0; fi
 [[ "$KIND" == daily || "$KIND" == predeploy ]] || { echo "usage: backup daily|predeploy [label]" >&2; exit 2; }
 [[ -z "$LABEL" || "$LABEL" =~ ^[0-9a-f]{1,40}$ ]] || { echo "label must be hex (a commit SHA)" >&2; exit 2; }
 
@@ -26,18 +64,60 @@ db="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter
 [[ -n "$db" ]] || { echo "backup: the db container isn't running" >&2; exit 1; }
 
 umask 077
-mkdir -p "$BB_HOME/backups"
+mkdir -p "$BB_HOME/backups/manifests/$KIND"
 dump="$(mktemp "$BB_HOME/backups/dump.XXXXXX")"
-trap 'rm -f "$dump"' EXIT
+manifest="$(mktemp "$BB_HOME/backups/manifest.XXXXXX")"
+inner="/tmp/bb-backup.$$" # inside the db container
+cleanup() {
+  rm -f "$dump" "$manifest" "$manifest.rows"
+  docker exec "$db" rm -f "$inner.dump" "$inner.ok" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
-docker exec "$db" pg_dump -Fc -U bb_server -d bb_server_production >"$dump"
+# One session: snapshot -> pg_dump on that snapshot -> manifest on that snapshot.
+{
+  echo '\set ON_ERROR_STOP on'
+  manifest_sql
+  echo 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;'
+  echo 'SELECT pg_export_snapshot() AS bb_snapshot \gset'
+  echo '\setenv BB_SNAPSHOT :bb_snapshot'
+  echo "\\! pg_dump -Fc -U bb_server -d bb_server_production --snapshot=\"\$BB_SNAPSHOT\" -f $inner.dump && touch $inner.ok"
+  manifest_query
+  echo 'COMMIT;'
+} | docker exec -i "$db" psql -XAtq -F $'\t' -U bb_server -d bb_server_production >"$manifest.rows" 2>/dev/null ||
+  { echo "backup: the snapshot, dump or manifest query failed (details not shown)" >&2; exit 1; }
+docker exec "$db" test -f "$inner.ok" || { echo "backup: pg_dump failed (details not shown)" >&2; exit 1; }
+docker exec "$db" cat "$inner.dump" >"$dump"
+
 [[ -s "$dump" ]] || { echo "backup: empty dump" >&2; exit 1; }
-docker exec -i "$db" pg_restore --list >/dev/null <"$dump" || { echo "backup: dump can't be read back" >&2; exit 1; }
+docker exec -i "$db" pg_restore --list >/dev/null 2>&1 <"$dump" || { echo "backup: dump can't be read back" >&2; exit 1; }
+[[ -s "$manifest.rows" ]] || { echo "backup: empty manifest" >&2; exit 1; }
+awk -F'\t' 'NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9a-f]{32}$/ { bad = 1 } END { exit bad }' "$manifest.rows" ||
+  { echo "backup: unexpected manifest line (not shown)" >&2; exit 1; }
 
-key="$KIND/$(date -u +%Y-%m-%dT%H%M%SZ)${LABEL:+-$LABEL}.dump"
-used_key="$(aws s3api put-object --bucket "$BB_BACKUP_BUCKET" --key "$key" --body "$dump" \
-  --server-side-encryption aws:kms --ssekms-key-id "$BB_BACKUP_KEY_ARN" --bucket-key-enabled \
-  --checksum-algorithm SHA256 --query SSEKMSKeyId --output text)"
-[[ "$used_key" == "$BB_BACKUP_KEY_ARN" ]] || { echo "backup: stored without the backup key" >&2; exit 1; }
+name="$KIND/$(date -u +%Y-%m-%dT%H%M%SZ)${LABEL:+-$LABEL}"
+dump_sha256="$(docker exec -i "$db" sha256sum <"$dump" | cut -d' ' -f1)"
+{
+  echo "# bb-backup manifest v1"
+  echo "# backup $name.dump"
+  echo "# dump-sha256 $dump_sha256"
+  cat "$manifest.rows"
+} >"$manifest"
 
-echo "backup: uploaded $key ($(wc -c <"$dump" | tr -d ' ') bytes, encrypted with the backup key)"
+put() { # put FILE KEY: one encrypted PUT; fails unless S3 used the backup key
+  local used_key
+  used_key="$(aws s3api put-object --bucket "$BB_BACKUP_BUCKET" --key "$2" --body "$1" \
+    --server-side-encryption aws:kms --ssekms-key-id "$BB_BACKUP_KEY_ARN" --bucket-key-enabled \
+    --checksum-algorithm SHA256 --query SSEKMSKeyId --output text)"
+  [[ "$used_key" == "$BB_BACKUP_KEY_ARN" ]] || { echo "backup: $2 stored without the backup key" >&2; exit 1; }
+}
+put "$dump" "$name.dump"
+put "$manifest" "$name.manifest.tsv"
+
+# The server's own copy, for the restore drill (root only). S3 expires
+# backups after 30 days; keep the manifests a little longer.
+cp "$manifest" "$BB_HOME/backups/manifests/$name.manifest.tsv"
+find "$BB_HOME/backups/manifests" -name '*.manifest.tsv' -mtime +35 -delete
+
+tables="$(wc -l <"$manifest.rows" | tr -d ' ')"
+echo "backup: uploaded $name.dump ($(wc -c <"$dump" | tr -d ' ') bytes) and its manifest ($tables tables), encrypted with the backup key"

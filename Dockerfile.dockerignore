@@ -38,10 +38,11 @@
 /.github/
 /.claude/
 /.ruby-lsp/
-# The deploy script and production Compose file ARE kept: the server copies
-# them out of bb-app:<sha> (D-054, DEP1).
+# The deploy script, production Compose file and the backup timer's units ARE
+# kept: the server copies them out of bb-app:<sha> (D-054, DEP1, BK1).
 /deploy/*
 !/deploy/deploy.sh
+!/deploy/systemd/
 /compose.yaml
 /Dockerfile*
 /*.md

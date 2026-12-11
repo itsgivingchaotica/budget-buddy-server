@@ -13,6 +13,10 @@
 #   2. deploy of B whose app never answers /up: pre-deploy backup, then rollback to A
 #   3. a malformed Cloudflare token stops the deploy before Caddy, without printing it
 #   4. a missing parameter stops the deploy and names the parameter
+#   5. BK1: the nightly backup (dump + manifest from one snapshot) and the
+#      restore drill: pass, corrupted dump, data that doesn't match, missing
+#      manifest, expired link, another bucket; never prints row data; cleans up
+#   6. BK1: a deploy waits for a running backup (Linux only: needs flock)
 #   and throughout: no secret value in any output or container log.
 #
 #   bin/test-deploy           # builds the images if bin/smoke-production-image hasn't
@@ -46,11 +50,14 @@ check() { # check NAME EXPECTED ACTUAL
 cid() { docker ps -q --filter "label=com.docker.compose.project=$BB_PROJECT" --filter "label=com.docker.compose.service=$1"; }
 cleanup() {
   status=$?
+  docker ps -aq --filter label=bb.restore-drill=1 | xargs -r docker rm -fv >/dev/null 2>&1 || true
   # -v: also the containers' unnamed volumes (Caddy's /config, the registry's store)
   docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT" | xargs -r docker rm -fv >/dev/null 2>&1 || true
   docker volume ls -q --filter "label=com.docker.compose.project=$BB_PROJECT" | xargs -r docker volume rm >/dev/null 2>&1 || true
   docker rm -fv bb-test-registry >/dev/null 2>&1 || true
-  docker images -q --filter "reference=$REGISTRY/*" | sort -u | xargs -r docker image rm -f >/dev/null 2>&1 || true
+  docker image rm bb-test-bystander:keep >/dev/null 2>&1 || true
+  # By tag, not ID: the same image is also bb-server:smoke, which stays for the next run.
+  docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$REGISTRY/*" | xargs -r docker image rm >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$status"
 }
@@ -94,6 +101,18 @@ case "$1 $2" in
 esac
 AWS
 chmod +x "$STUB/bin/aws"
+# systemctl: record the calls (the timer itself is checked with systemd-analyze).
+cat >"$STUB/bin/systemctl" <<'SYSTEMCTL'
+#!/bin/bash
+echo "$*" >>"$STUB/systemctl.log"
+SYSTEMCTL
+chmod +x "$STUB/bin/systemctl"
+# macOS has no flock: there, the lock is a no-op (scenario 6 runs on Linux/CI).
+REAL_FLOCK="$(command -v flock || true)"
+if [ -z "$REAL_FLOCK" ]; then printf '#!/bin/bash
+exit 0
+' >"$STUB/bin/flock"; chmod +x "$STUB/bin/flock"; fi
+export BB_SYSTEMD_DIR="$WORK/systemd"; mkdir -p "$BB_SYSTEMD_DIR"
 export STUB PATH="$STUB/bin:$PATH"
 
 # ---------------------------------------------------------------- images
@@ -118,6 +137,10 @@ push "$CADDY_IMAGE" "$REGISTRY/bb-caddy:$SHA_B"
 push "$APP_IMAGE" "$REGISTRY/bb-app:$SHA_C"
 printf 'FROM %s\nCMD ["sleep", "infinity"]\n' "$REGISTRY/bb-caddy:$SHA_A" | docker build -q -t "$REGISTRY/bb-caddy:$SHA_C" - >/dev/null
 docker push --quiet "$REGISTRY/bb-caddy:$SHA_C" >/dev/null
+
+# An unrelated, unused image: a deploy must not delete it.
+BYSTANDER="bb-test-bystander:keep"
+printf 'FROM scratch\nLABEL bb.test=bystander\n' | docker build -q -t "$BYSTANDER" - >/dev/null
 
 # ---------------------------------------------------------------- bootstrap
 # The bb-deploy document's script, exactly as in the template, with this
@@ -173,12 +196,22 @@ check "categories seeded" 24 "$(in_db 'select count(*) from categories')"
 check "no users (no demo data in production)" 0 "$(in_db 'select count(*) from users')"
 check "/up through Caddy" 200 "$(via_caddy)"
 check "no temporary secret files left" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
+check "live points at A" "releases/$SHA_A" "$(readlink "$BB_HOME/live")"
+check "restore drill copied out of the image" yes "$([ -x "$BB_HOME/live/restore-drill" ] && echo yes || echo no)"
+check "timer units installed" 2 "$(find "$BB_SYSTEMD_DIR" -name 'bb-backup.*' | wc -l | tr -d ' ')"
+check "timer enabled" yes "$(grep -qx 'enable --now bb-backup.timer' "$STUB/systemctl.log" && echo yes || echo no)"
+if command -v systemd-analyze >/dev/null; then
+  check "timer schedule is valid" 0 "$(systemd-analyze calendar "$(sed -n 's/^OnCalendar=//p' deploy/systemd/bb-backup.timer)" >/dev/null 2>&1; echo $?)"
+fi
 
 echo "== 2. Broken deploy (B) rolls back to A"
 check "deploy B fails" 1 "$(deploy "$SHA_B")"
 check "pre-deploy backup uploaded" 1 "$(find "$STUB/s3/predeploy" -name "*-${SHA_B:0:12}.dump" | wc -l | tr -d ' ')"
 dump="$(find "$STUB/s3/predeploy" -name '*.dump' | head -1)"
 check "backup is a readable dump" yes "$(docker exec -i "$(cid db)" pg_restore --list <"$dump" >/dev/null 2>&1 && echo yes || echo no)"
+check "its manifest uploaded too" 1 "$(find "$STUB/s3/predeploy" -name "*-${SHA_B:0:12}.manifest.tsv" | wc -l | tr -d ' ')"
+check "and kept on the server" 1 "$(find "$BB_HOME/backups/manifests/predeploy" -name "*-${SHA_B:0:12}.manifest.tsv" | wc -l | tr -d ' ')"
+check "live still points at A" "releases/$SHA_A" "$(readlink "$BB_HOME/live")"
 check "says it rolled back to A, healthy" yes "$(grep -q "rolled back to ${SHA_A:0:12}, which is healthy" "$WORK/last.log" && echo yes || echo no)"
 check "A is running again" "$REGISTRY/bb-app:$SHA_A" "$(running_image)"
 check "current release still A" "$SHA_A" "$(cat "$BB_HOME/current")"
@@ -202,6 +235,107 @@ write_params "$TOKEN" KINDE_AUDIENCE
 check "deploy stops" 1 "$(deploy "$SHA_A")"
 check "names the parameter" yes "$(grep -q '/bb/prod/KINDE_AUDIENCE is missing' "$WORK/last.log" && echo yes || echo no)"
 check "no temporary secret files left after failures" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
+
+echo "== 5. Nightly backup and restore drill (BK1)"
+write_params "$TOKEN"
+check "deploy A again (restores the env file)" 0 "$(deploy "$SHA_A")"
+# Synthetic only. A row whose text must never appear in any output, and a
+# database whose own time zone and date style differ from the drill's: the
+# manifest's fixed session settings must make that irrelevant.
+check "older release images removed" 0 "$(docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$REGISTRY/*" | grep -cv ":$SHA_A\$" || true)"
+check "other images on this machine left alone" yes "$(docker image inspect "$BYSTANDER" >/dev/null 2>&1 && echo yes || echo no)"
+SENTINEL="drill-sentinel-$(rand 16)"
+in_db "insert into users (email, first_name, created_at, updated_at) values ('$SENTINEL@example.test', '$SENTINEL', now(), now())" >/dev/null
+# Rails' own dates carry no time zone, so add a table whose dates do.
+in_db "create table drill_time_zone (at timestamptz); insert into drill_time_zone values (now())" >/dev/null
+in_db "alter database bb_server_production set timezone to 'America/New_York'" >/dev/null
+in_db "alter database bb_server_production set datestyle to 'SQL, DMY'" >/dev/null
+# Someone uses the app during the backup: this pg_dump first adds a user, after
+# the snapshot was taken. Only a dump on that same snapshot leaves the user out,
+# as the manifest does; otherwise the drill below fails.
+docker exec -i "$(cid db)" sh -c 'cat >/usr/local/bin/pg_dump && chmod +x /usr/local/bin/pg_dump' <<'PGDUMP'
+#!/bin/sh
+psql -qX -U bb_server -d bb_server_production -c "insert into users (email, created_at, updated_at) values ('during-backup@example.test', now(), now())"
+exec /usr/lib/postgresql/17/bin/pg_dump "$@"
+PGDUMP
+"$BB_HOME/live/backup" daily >"$WORK/last.log" 2>&1 || true
+cat "$WORK/last.log" >>"$OUT"
+docker exec "$(cid db)" rm /usr/local/bin/pg_dump
+check "a user was added during the backup" 2 "$(in_db 'select count(*) from users')"
+daily="$(find "$STUB/s3/daily" -name '*.dump' 2>/dev/null | head -1)"
+name="${daily#"$STUB/s3/"}"; name="${name%.dump}"
+check "daily dump uploaded" yes "$([ -s "$daily" ] && echo yes || echo no)"
+check "daily manifest uploaded, same as the server's copy" yes "$(cmp -s "$STUB/s3/$name.manifest.tsv" "$BB_HOME/backups/manifests/$name.manifest.tsv" && echo yes || echo no)"
+check "manifest names its dump" yes "$(grep -qx "# backup $name.dump" "$BB_HOME/backups/manifests/$name.manifest.tsv" && echo yes || echo no)"
+check "manifest counts the sentinel user" 1 "$(awk -F'\t' '$1 == "users" { print $2 }' "$BB_HOME/backups/manifests/$name.manifest.tsv")"
+
+# The drill's download: a fake curl serving the fake bucket, used only here.
+DRILL_STUB="$WORK/drill-stub"; mkdir -p "$DRILL_STUB"
+cat >"$DRILL_STUB/curl" <<'CURL'
+#!/bin/bash
+url="$(sed -n 's/^url = "\(.*\)"$/\1/p')"; out=""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+echo "download" >>"$STUB/curl.log"
+case "$url" in *Expired*) exit 22 ;; esac
+key="${url#https://*.amazonaws.com/}"; key="${key%%\?*}"
+cp "$STUB/s3/$key" "$out"
+CURL
+chmod +x "$DRILL_STUB/curl"
+# The real docker, with its arguments recorded.
+REAL_DOCKER="$(command -v docker)"
+# shellcheck disable=SC2016 # written out literally, expanded when the wrapper runs
+printf '#!/bin/bash\necho "$*" >>"$STUB/docker.log"\nexec "%s" "$@"\n' "$REAL_DOCKER" >"$DRILL_STUB/docker"
+chmod +x "$DRILL_STUB/docker"
+link() { echo "https://${2:-bb-test-backups}.s3.us-east-2.amazonaws.com/$1.dump?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=FAKE%2F20261210%2Fus-east-2%2Fs3%2Faws4_request&X-Amz-Expires=300${3:-}&X-Amz-Signature=$(rand 64)"; }
+drill() { # drill LINK: exit status; output in last.log and OUT
+  local status=0
+  printf '%s\n' "$1" | PATH="$DRILL_STUB:$PATH" "$BB_HOME/live/restore-drill" >"$WORK/last.log" 2>&1 || status=$?
+  cat "$WORK/last.log" >>"$OUT"
+  echo "$status"
+}
+said() { grep -qF -- "$1" "$WORK/last.log" && echo yes || echo no; }
+leftovers() { echo "$(docker ps -aq --filter label=bb.restore-drill=1 | wc -l | tr -d ' ')/$(find "$BB_HOME/backups" -maxdepth 1 -name 'drill.*' | wc -l | tr -d ' ')"; }
+
+GOOD_LINK="$(link "$name")"
+check "drill passes" 0 "$(drill "$GOOD_LINK")"
+check "names the backup and says PASS" yes "$(said "PASS: $name.dump restored")"
+check "throwaway Postgres: no network, production's image" 1 "$(grep -c '^run .*--network none .*postgres:17.12 ' "$STUB/docker.log" || true)"
+check "the link isn't printed" no "$(said "X-Amz-Signature")"
+check "no container or download left (containers/files)" 0/0 "$(leftovers)"
+
+cp "$daily" "$WORK/daily.keep"
+printf 'corrupt' | dd of="$daily" bs=1 seek=200 conv=notrunc 2>/dev/null
+check "corrupted dump fails" 1 "$(drill "$GOOD_LINK")"
+check "says the checksum doesn't match" yes "$(said "doesn't match the checksum")"
+cp "$WORK/daily.keep" "$daily"
+
+m="$BB_HOME/backups/manifests/$name.manifest.tsv"; cp "$m" "$WORK/manifest.keep"
+awk -F'\t' 'BEGIN { OFS = FS } $1 == "users" { $2 = $2 + 1 } { print }' "$WORK/manifest.keep" >"$m"
+check "data that doesn't match fails" 1 "$(drill "$GOOD_LINK")"
+check "names the table that differs" yes "$(said "these tables differ from the manifest: users")"
+rm "$m"
+check "missing manifest fails" 1 "$(drill "$GOOD_LINK")"
+check "says there's no manifest" yes "$(said "no manifest on this server for $name")"
+cp "$WORK/manifest.keep" "$m"
+
+check "expired link fails" 1 "$(drill "$(link "$name" bb-test-backups "&Expired=1")")"
+check "says the download was refused" yes "$(said "download refused or failed")"
+: >"$STUB/curl.log"
+check "another bucket's link is refused" 1 "$(drill "$(link "$name" someone-elses-bucket)")"
+check "nothing downloaded for it" 0 "$(wc -l <"$STUB/curl.log" | tr -d ' ')"
+check "no container or download left after failures" 0/0 "$(leftovers)"
+check "drill still passes afterwards" 0 "$(drill "$GOOD_LINK")"
+check "the sentinel row never appears in any output" absent "$(grep -qF -- "$SENTINEL" "$OUT" && echo found || echo absent)"
+
+if [ -n "$REAL_FLOCK" ]; then
+  echo "== 6. A deploy waits for a running backup"
+  "$REAL_FLOCK" "$BB_HOME/.lock" sleep 20 &
+  holder=$!
+  sleep 1
+  check "deploy gives up while the lock is held" 1 "$(export BB_LOCK_WAIT=2; deploy "$SHA_A")"
+  check "says a backup or deploy is running" yes "$(grep -q 'a backup or another deploy is still running' "$WORK/last.log" && echo yes || echo no)"
+  kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+fi
 
 echo "== No secret in any output or log"
 for c in $(docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT"); do docker logs "$c" >>"$OUT" 2>&1 || true; done

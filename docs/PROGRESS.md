@@ -1722,3 +1722,22 @@ So the phone was already signed out of Kinde locally, while the app kept its use
   - The test skips `docker login`. Earlier runs had saved a fake local-registry login in the owner's Docker settings, which was removed; a keychain prompt from the test was cancelled.
   - The mutation runs filled the Mac's disk; cleaned up (only the Builder's test images, build cache and today's unnamed volumes), and the harness now deletes each image.
 
+
+### BK1 (encrypted backups and restore drill): #84 — built and approved, PR next; first nightly backup and drill after the deploy (2026-12-10, handoff #10)
+- **Design (owner, 2026-12-10; D-046 amended):** the drill compares a restored backup with a **manifest taken from the same Postgres snapshot as the dump**, not with live production. Owner's additions: the manifest is also uploaded to S3 next to the dump (same SSE-KMS); fixed checksum session settings and the same pinned Postgres image; the drill names the backup it checked.
+- **Files:**
+  - `bin/backup`: one psql session exports a snapshot; `pg_dump --snapshot` and the manifest (row count + md5 per table) both read it. Uploads `.dump` and `.manifest.tsv`; keeps the manifest in `/opt/bb/backups/manifests/` (root only, 35 days). Postgres errors are summarised, never printed (they can quote rows).
+  - `bin/restore-drill`: hidden prompt for the presigned link, bucket and key checked, download on the server, SHA-256 check, restore into `postgres:17.12` with no network, manifest compared; `PASS`/`FAIL` with the backup's name; always cleans up.
+  - `deploy/systemd/bb-backup.{service,timer}`: 03:00 America/New_York, `Persistent=true`, `flock /opt/bb/.lock`.
+  - `deploy/deploy.sh`: holds `/opt/bb/.lock`; copies the drill and the units out of `bb-app:<sha>`; after a healthy deploy, points `/opt/bb/live` at the release and installs the timer. **No stack update:** the `bb-deploy` document is unchanged.
+  - `Dockerfile.dockerignore` keeps `deploy/systemd/`; `bin/smoke-production-image` checks the new files are in the image.
+  - Docs: `infra/README.md` (backup check, the two refusals, the drill), `INFRA_STUDY_NOTES.md` (BK1), `ARCHITECTURE.md` §7.3, D-046 amendment (Planner's text).
+- **Checks:**
+  - shellcheck clean on the changed scripts (the newer shellcheck flags pre-existing warnings in `bin/smoke-production-image`; not changed here).
+  - `bin/smoke-production-image` 32/32.
+  - `bin/test-deploy` 66/66 on the Mac (was 33). New: the nightly backup (dump + manifest, uploaded and kept), and the drill: pass; corrupted dump; data that doesn't match; missing manifest; expired link; another bucket's link; nothing left behind; the link and a sentinel row never printed. The test database's own time zone and date style are set differently from the drill's, so the fixed session settings are exercised. A user is added in the middle of the backup, so a dump and manifest from different moments fail the drill. CI (Linux) also runs the deploy-lock scenario and validates the timer's schedule with `systemd-analyze`.
+- **Found:** `deploy.sh` ended with `docker image prune -af` (DEP1). On the server that only tidied up, but `bin/test-deploy` runs the same script on the developer's Mac, where it deleted every unused image. It now removes only older `bb-app` and `bb-caddy` images; a test plants an unrelated image and checks it survives.
+- **Mutation checks: 17/17 caught.** The first runs missed 2, both test gaps, now closed: the dump and manifest taken from different moments, and the checksum's time zone not fixed (Rails' dates carry no time zone, so the test adds a table whose dates do). Not mutated: the deploy lock, which only runs on Linux (CI).
+- **Server check (owner, read-only, 2026-12-10):** `/usr/bin/flock` is present, and the server's `systemd-analyze` reads the timer's schedule as `Fri 2026-12-11 08:00:00 UTC` (3:00 AM New York).
+- **Understanding check:** answered by the owner on 2026-12-10 (second try on where the drill gets the backup and what a drill proves).
+- **Still to do after the merge:** last night's object and its key, the two refusals, and the first drill on the server (`infra/README.md`).

@@ -439,13 +439,19 @@ sequenceDiagram
 - **Deploys (DEP1):** `.github/workflows/deploy.yml` runs after CI passes on `main` (`workflow_run`), in the `production` environment. It builds both images for arm64, pushes them as `:<sha>`, sends the SSM document `bb-deploy` (D-054) and fails if the server reports failure. On the server, the document copies `deploy/deploy.sh`, `bin/backup` and `compose.production.yaml` out of `bb-app:<sha>` into `/opt/bb/releases/<sha>/` and runs `deploy.sh`:
   1. Parameter Store values go into `/opt/bb/prod.env` (mode 600), after the Cloudflare token's format is checked.
   2. Both images are pulled.
-  3. `bin/backup predeploy` runs: `pg_dump -Fc`, checked readable, one PUT to S3 with the backup key. It's skipped only when no database volume exists yet.
+  3. `bin/backup predeploy` runs (below). It's skipped only when no database volume exists yet.
   4. `db:prepare` runs in a one-off container. On a new database it loads the schema and the reference seeds (categories and default tags, no users).
   5. `compose up -d`.
   6. `/up` is checked inside the app and through Caddy's HTTPS on the origin's name.
   7. If the check fails, the previous SHA is started again and checked, and the deploy reports failure.
-  - `/opt/bb/current` holds the live SHA; the last 5 releases' files are kept.
-- **Not present:** the nightly backup timer and restore drill (BK1), Kamal, Fly, Render or a Procfile.
+  - `/opt/bb/current` holds the live SHA, and `/opt/bb/live` links to its release folder; the last 5 releases' files are kept.
+  - `deploy.sh` also copies `bin/restore-drill` and `deploy/systemd/` out of the same image, and after a healthy deploy installs the backup timer (BK1). It holds `/opt/bb/.lock` throughout.
+- **Backups (BK1):**
+  - `bin/backup daily|predeploy`: one psql session opens a read-only transaction and exports its snapshot; `pg_dump -Fc --snapshot` and a **manifest** (each public table's row count and the md5 of its rows' text, sorted byte-wise, with fixed session settings: UTC, ISO dates, `extra_float_digits=3`) both read that snapshot. The dump is checked readable. Dump and manifest go to S3 as `daily|predeploy/<UTC stamp>[-sha].dump` and `.manifest.tsv`, one PUT each with the backup key; the manifest is also kept in `/opt/bb/backups/manifests/` (root only, 35 days). Postgres errors are never printed (they can quote rows).
+  - **Nightly:** `deploy/systemd/bb-backup.timer` at 03:00 America/New_York, `Persistent=true`; the service runs `flock /opt/bb/.lock /opt/bb/live/backup daily`, so it never overlaps a deploy.
+  - **Restore drill:** `sudo /opt/bb/live/restore-drill` in a Session Manager shell. It reads a presigned link (made by the owner on the Mac, 5 minutes) from a hidden prompt, accepts only a `.dump` in the backup bucket, downloads onto the server, checks the SHA-256 recorded in the manifest, restores into a throwaway `postgres:17.12` container with no network, recomputes the manifest and compares. Prints the backup's name and `PASS`/`FAIL` (table names at most); always removes the container and file.
+  - `bin/test-deploy` covers the nightly backup and the drill (pass, corrupted dump, mismatched data, missing manifest, expired link, another bucket, nothing left behind, no row text in output) and, on Linux, the deploy lock.
+- **Not present:** Kamal, Fly, Render or a Procfile.
 - **Client:** no `eas.json` or other build or release config. ⚠️ Development appears to run through `expo start` only.
 
 ---

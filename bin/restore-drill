@@ -1,0 +1,116 @@
+#!/bin/bash
+# BK1 (encrypted backups and restore drill): prove one backup restores.
+#
+#   sudo /opt/bb/live/restore-drill      # in a Session Manager shell on the server
+#
+# The server can't read or decrypt its own backups (INF1), so the owner
+# presigns the backup on the Mac (5-minute link) and pastes the link at this
+# script's hidden prompt. The link never reaches shell history or the process
+# list, and the dump never leaves AWS (D-046).
+#
+# Steps: check the link points at our backup bucket → download onto the
+# server → check its SHA-256 against the manifest → restore into a throwaway
+# Postgres container with no network, same pinned image as production →
+# recompute the manifest (same query, same session settings) → compare with
+# the manifest bin/backup saved on this server → PASS or FAIL.
+#
+# Prints the backup's name, PASS/FAIL, counts and table names at most. Never
+# rows: Postgres errors can quote row data, so they're never shown. The
+# download and the container are removed however the script ends.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+BB_HOME="${BB_HOME:-/opt/bb}"
+MANIFESTS="$BB_HOME/backups/manifests"
+
+say() { echo "restore drill: $*"; }
+fail() { say "FAIL: $*"; exit 1; }
+
+[[ -r "$BB_HOME/infra.env" && -r "$MANIFESTS" ]] || fail "can't read the server's settings or manifests: run it with sudo"
+# shellcheck source=/dev/null
+source "$BB_HOME/infra.env"
+: "${BB_BACKUP_BUCKET:?}" "${AWS_REGION:?}"
+
+# The same Postgres image as production, from this release's Compose file.
+compose="$here/compose.production.yaml"
+[[ -f "$compose" ]] || compose="$here/../compose.production.yaml"
+image="$(sed -n 's/^ *image: *\(postgres:[0-9][0-9.]*\).*/\1/p' "$compose" | head -1)"
+[[ -n "$image" ]] || fail "no pinned postgres image in $compose"
+
+# ---------------------------------------------------------------- the link
+read -rs -p "Paste the presigned link (hidden), then Return: " url || true
+echo >&2
+url="${url//[$'\r\n ']/}"
+[[ -n "$url" ]] || fail "no link pasted"
+url_chars='^[A-Za-z0-9._~:/?&=%+-]+$'
+[[ "$url" =~ $url_chars ]] || fail "that isn't a presigned S3 link (not shown)"
+bucket_re="${BB_BACKUP_BUCKET//./\\.}"
+key_re='((daily|predeploy)/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z(-[0-9a-f]{1,40})?)\.dump'
+if [[ "$url" =~ ^https://$bucket_re\.s3(\.$AWS_REGION)?\.amazonaws\.com/$key_re\?(.*)$ ]]; then
+  name="${BASH_REMATCH[2]}"; query="${BASH_REMATCH[5]}"
+elif [[ "$url" =~ ^https://s3(\.$AWS_REGION)?\.amazonaws\.com/$bucket_re/$key_re\?(.*)$ ]]; then
+  name="${BASH_REMATCH[2]}"; query="${BASH_REMATCH[5]}"
+else
+  fail "the link isn't for a .dump in the backup bucket (link not shown)"
+fi
+[[ "$query" == *X-Amz-Signature=* ]] || fail "the link isn't presigned (link not shown)"
+say "checking $name.dump"
+
+manifest="$MANIFESTS/$name.manifest.tsv"
+[[ -f "$manifest" ]] || fail "no manifest on this server for $name (backups from before BK1 have none)"
+expected_sha="$(sed -n 's/^# dump-sha256 \([0-9a-f]\{64\}\)$/\1/p' "$manifest")"
+[[ -n "$expected_sha" ]] || fail "the manifest for $name has no dump checksum"
+
+# ---------------------------------------------------------------- cleanup
+umask 077
+work="$(mktemp -d "$BB_HOME/backups/drill.XXXXXX")"
+container="bb-restore-drill-$$"
+# shellcheck disable=SC2329 # run by the EXIT trap below
+cleanup() {
+  docker rm -fv "$container" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------- download
+# The link goes to curl on stdin (--config -), never on its command line.
+printf 'url = "%s"\n' "$url" |
+  curl --config - -fsS --proto '=https' --max-time 600 -o "$work/backup.dump" >/dev/null 2>&1 ||
+  fail "download refused or failed for $name (links last 5 minutes; make a new one)"
+url=""
+[[ -s "$work/backup.dump" ]] || fail "downloaded file is empty"
+
+# ---------------------------------------------------------------- restore
+docker run -d --rm --name "$container" --label bb.restore-drill=1 --network none \
+  -e POSTGRES_PASSWORD="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" -e POSTGRES_DB=drill \
+  "$image" postgres -c shared_buffers=32MB -c fsync=off >/dev/null 2>&1 ||
+  fail "couldn't start the throwaway Postgres container"
+ready=""
+for _ in $(seq 1 60); do
+  # TCP only answers after the image's first-start setup has finished.
+  if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+[[ -n "$ready" ]] || fail "the throwaway Postgres didn't start"
+
+actual_sha="$(docker exec -i "$container" sha256sum <"$work/backup.dump" | cut -d' ' -f1)"
+[[ "$actual_sha" == "$expected_sha" ]] || fail "$name.dump doesn't match the checksum taken when it was made"
+
+docker exec -i "$container" pg_restore -U postgres -d drill --no-owner --no-privileges --exit-on-error \
+  <"$work/backup.dump" >/dev/null 2>&1 || fail "pg_restore failed for $name (details not shown)"
+
+{ echo '\set ON_ERROR_STOP on'; "$here/backup" manifest-sql; } |
+  docker exec -i "$container" psql -XAtq -F $'\t' -U postgres -d drill >"$work/restored.tsv" 2>/dev/null ||
+  fail "couldn't compute the restored copy's manifest (details not shown)"
+
+# ---------------------------------------------------------------- compare
+grep -v '^#' "$manifest" | sort >"$work/expected.tsv"
+sort "$work/restored.tsv" >"$work/actual.tsv"
+tables="$(wc -l <"$work/expected.tsv" | tr -d ' ')"
+[[ "$tables" -gt 0 ]] || fail "the manifest for $name lists no tables"
+if [[ "$(cat "$work/expected.tsv")" == "$(cat "$work/actual.tsv")" ]]; then
+  say "PASS: $name.dump restored; $tables tables, row counts and checksums match"
+  exit 0
+fi
+differ="$(cat "$work/expected.tsv" "$work/actual.tsv" | sort | uniq -u | cut -f1 | sort -u | paste -sd, - | sed 's/,/, /g')"
+fail "$name.dump restored, but these tables differ from the manifest: $differ"

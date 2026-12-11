@@ -1,0 +1,12 @@
+# BK1 (encrypted backups and restore drill): run bb-backup.service at 3:00 AM
+# New York time every night (follows daylight saving). Persistent: if the
+# server was off at 3:00, it runs once as soon as it's back.
+[Unit]
+Description=Nightly Budget Buddy backup at 3:00 AM Eastern (BK1)
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 America/New_York
+Persistent=true
+
+[Install]
+WantedBy=timers.target
