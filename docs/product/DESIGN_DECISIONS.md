@@ -523,6 +523,20 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-055 — Separate Kinde development environment
+
+**Status:** Approved (owner, 2026-12-11, handoff #11). Built in KINDE-ENV (separate Kinde development environment, server #96). Proven 2026-12-12.
+
+- **Why:** Kinde had one environment, used by both development and production. The production server trusted the same issuer and audience as the Mac, so any development or simulator account could have signed in to production. Sign-up rules also apply to a whole environment, so closing sign-up in production closed it in development too.
+- **Decision:** development has its own Kinde environment, with its own domain (issuer), app, users and API audience, `https://api-dev.budgetbuddy.app`. Production's issuer and audience don't change.
+  - **Where values live:** Development's only in `bb-server/.env` and `bb-client/.env` on the Mac; production's only in Parameter Store (server) and the iPhone production build (IOS1).
+  - **Who is where:** the simulator test user (D-037) exists only in Development. Production holds only real users and, from DS1 (demo and cost safety), the demo account.
+- **Proof (owner, 2026-12-12, `bin/rails kinde:env_proof`):** one Development sign-in (the simulator test user). The development server's own check accepted the token (issuer, audience and signature), and production answered the same token with the API's own 401. `PASS`. The token was never printed or saved.
+- **Trade-off:** two sets of Kinde settings to keep alike by hand, because Kinde copies nothing between environments. The free plan allows one non-production environment, so there's no room for a third.
+- **Rejected:** a second API audience inside the one environment (accounts and sign-up rules would still be shared).
+
+---
+
 ## D-056 — Importing without hand-made CSVs: live sync plus raw exports
 
 **Status:** Approved for direction (owner, 2026-12-10). The sync provider is chosen after the M4 spike (SYNC0). **Amends C-1** (CSV import only, no live bank link) and the M4 plan in `M3_SCOPE.md` §7 (IMP2). M3 scope is unchanged. Issues: SYNC0 #99 · SYNC1 #100 · IMP2 #89, renamed "IMP2 (bank file import: OFX first, CSV fallback)".

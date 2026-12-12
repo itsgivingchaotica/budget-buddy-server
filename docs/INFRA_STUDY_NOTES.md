@@ -1,6 +1,6 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-10 (DEP1, owner's checks)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-11 (KINDE-ENV)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
@@ -390,3 +390,59 @@ All on 2026-12-10 and 2026-12-11, on the Mac, signed in with `aws login`. The fu
 
 5. **What would you change if the database grew a lot?**
    Hash big tables in chunks instead of in one string, stream the restore instead of downloading first, maybe add WAL archiving or RDS for a shorter recovery point, and alert when a nightly backup is missing.
+
+## KINDE-ENV — Separate Kinde development environment (#96)
+
+### The concept in plain words
+
+- **Environment separation** means development and production share nothing that grants access: no accounts, keys or tokens. A mistake or leak in development then stays there.
+- **An access token is a signed note** from Kinde. Three parts matter here: `iss` (issuer: who signed it), `aud` (audience: which API it's for) and `sub` (subject: who signed in).
+- **The server never asks Kinde "is this token good?"** It checks the signature with Kinde's public keys, then compares `iss` and `aud` with its own settings. So whichever issuer and audience the server is set to trust decides who can get in.
+
+### How Budget Buddy uses it
+
+| | Development | Production |
+|---|---|---|
+| Kinde environment | Development (own domain, own signing keys) | Production |
+| Audience | `https://api-dev.budgetbuddy.app` | `https://api.budgetbuddy.app` |
+| Server values | `bb-server/.env` on the Mac | Parameter Store, `/bb/prod/*` |
+| App values | `bb-client/.env` on the Mac | the production iPhone build (IOS1) |
+| Users | simulator test user, the owner's test sign-in | real users, the demo account (DS1) |
+
+- **Three separate barriers.** A Development token fails production's check on the signing key, on the issuer and on the audience. Any one is enough, so one wrong setting doesn't open the door.
+- **The proof has a control.** `kinde:env_proof` first shows that the development server accepts the token, then that production refuses the same one. A 401 alone proves little: a garbled token gets 401 too.
+- **Moving environments changes every user's `sub`.** Our users are linked by `sub`, so the development users had to be unlinked once and linked again by verified email.
+
+### The trade-off and its alternative
+
+- **One environment with two audiences (rejected).** The audience check alone would separate the APIs, but accounts and sign-up rules would still be shared, and one wrong audience setting would undo it.
+- **Cost of separating:** Kinde copies nothing between environments, so settings are kept alike by hand.
+
+### Commands the owner ran
+
+All on 2026-12-12, in the Kinde dashboard and on the Mac.
+
+1. **Kinde, Development environment:** created the environment, a Front-end and mobile app `Budget Buddy (dev)` (callbacks `budget-buddy-scheme://kinde_callback` and `http://localhost:8765/callback`, logout `budget-buddy-scheme://kinde_logout`) and the API `https://api-dev.budgetbuddy.app`, authorized for that app. Email code on; self sign-up left on in Development only.
+2. **`.env` files:** the issuer, client ID and audience switched to Development's; the four unused Kinde names removed from `bb-server/.env`.
+3. `bin/rails kinde:unlink_users`, then the simulator test user signed up again with the same tagged address: Home showed the existing demo data (the server linked it by verified email; still 6 users, no duplicate).
+   - On the way, the app reported `Network Error`: the Mac's LAN address had changed, so `EXPO_PUBLIC_API_BASE_URL` pointed nowhere. **Lesson:** "Network Error" means no answer at all, not a refusal; fixed in `bb-client/.env` and Metro restarted with `-c`.
+4. `bin/rails kinde:env_proof`: `PASS: a Development sign-in can't reach production`.
+5. **Kinde, Production → Users:** deleted the simulator test user and other test accounts; 1 user left (the owner).
+6. **Token lifetimes:** Kinde copies nothing between environments, so the new app had its own defaults. Development's set to production's: ID token 3,600 s, access 86,400 s, refresh 1,296,000 s.
+
+### Interview questions (with short model answers)
+
+1. **Why did development and production need separate identity environments?**
+   Production trusted the same issuer and audience as my Mac, so any test account could have signed in to the live server. Now each has its own users, keys and audience.
+
+2. **What's the difference between the issuer and the audience in a token?**
+   The issuer is who signed it; the audience is which API it was made for. Checking only the issuer would accept a token made for another API of the same company.
+
+3. **How does your server check a token without calling Kinde each time?**
+   It caches Kinde's public keys and checks the RS256 signature itself, then the expiry, issuer and audience. Kinde is contacted only to refresh the keys.
+
+4. **How did you prove the separation works?**
+   One real sign-in, one token, two servers: development accepted it and production answered 401. The accepted half matters, because a broken token would also get 401. The token stayed in memory and was never printed.
+
+5. **What broke when you moved to the new environment, and why not just match users by email?**
+   Every user got a new ID, so existing development rows no longer matched. Matching on any email would let someone claim an account with an address they don't own, so the server links only on an email Kinde has verified, and never replaces an existing link.

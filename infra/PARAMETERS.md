@@ -1,10 +1,10 @@
 # Budget Buddy — production parameters (`/bb/prod/*`)
 
-**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-08
+**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-11
 
 Every value the production server reads from SSM Parameter Store (D-045, secrets in Parameter Store). CloudFormation can't create `SecureString` parameters, so `infra/bb-prod.yaml` creates none: the owner puts each one by hand with the commands below (D-049, the owner runs AWS). The deploy script (DEP1) copies every `/bb/prod/*` value into a root-only env file (mode 600) that Compose reads. The name after `/bb/prod/` is the environment variable's name.
 
-**Where the list comes from:** `compose.production.yaml` (every `${…:?}` is required), the app's `ENV` reads, D-051 (the origin secret, current and previous) and D-052 (the Cloudflare token). `.env.example`'s `KINDE_CLIENT_ID`, `KINDE_CLIENT_SECRET`, `KINDE_REDIRECT_URI` and `KINDE_SITE` aren't read by the server, so they aren't here.
+**Where the list comes from:** `compose.production.yaml` (every `${…:?}` is required), the app's `ENV` reads, D-051 (the origin secret, current and previous) and D-052 (the Cloudflare token). The Kinde values here are **production's**. Development has its own Kinde environment, whose values live only in the two `.env` files on the Mac (D-055, separate Kinde development environment).
 
 ## The list
 

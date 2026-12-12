@@ -156,7 +156,7 @@ bin/rails test
 
 </details>
 
-Server variables (names only): `KINDE_ISSUER_URL`, `KINDE_AUDIENCE` (both required to boot), `KINDE_CLIENT_ID`, `KINDE_CLIENT_SECRET`, `KINDE_REDIRECT_URI`, `KINDE_SITE`, `ANTHROPIC_API_KEY`, optional `ANTHROPIC_CATEGORIZATION_MODEL` / `ANTHROPIC_ASSISTANT_MODEL` (default `claude-haiku-5-5`) and `AI_DAILY_TOKEN_CAP` (default 200,000 tokens per user per day).
+Server variables (names only): `KINDE_ISSUER_URL`, `KINDE_AUDIENCE` (both required to boot; development has its own Kinde environment and audience, so its sign-ins don't work in production, D-055), `ANTHROPIC_API_KEY`, optional `ANTHROPIC_CATEGORIZATION_MODEL` / `ANTHROPIC_ASSISTANT_MODEL` (default `claude-haiku-5-5`) and `AI_DAILY_TOKEN_CAP` (default 200,000 tokens per user per day).
 
 **Demo data** (development only, demo accounts only):
 
