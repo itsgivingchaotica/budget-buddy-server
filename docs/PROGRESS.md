@@ -1749,3 +1749,20 @@ So the phone was already signed out of Kinde locally, while the app kept its use
   |---|---|---|
   | 2026-12-11 | `daily/2026-12-11T080013Z.dump` | PASS (22 tables) |
 
+
+### KINDE-ENV (separate Kinde development environment): #96 — built and proven (2026-12-12, handoff #11)
+- **Decision:** D-055 (separate Kinde development environment): Development has its own issuer, users and audience `https://api-dev.budgetbuddy.app`; production's are unchanged.
+- **Files:**
+  - `lib/kinde_env_proof.rb`, `lib/tasks/kinde.rake`: `kinde:env_proof` (one browser sign-in; the token must pass the development server's own check and get the API's 401 from production; never printed or stored) and `kinde:unlink_users`. Both run only in development.
+  - `.env.example` (both repos), README, `infra/PARAMETERS.md`, `INFRA_STUDY_NOTES.md`, client `.maestro/README.md`.
+- **Found:**
+  - A new Kinde environment gives everyone a new Kinde ID (`sub`), and the server never overwrites a linked ID (SR-1, safe account linking), so existing development users would have got 409. `kinde:unlink_users` clears the old IDs; the next sign-in links by verified email.
+  - Machine-to-machine tokens have no `sub`, so our server would refuse them in any environment. The proof uses a real user sign-in instead.
+  - `KINDE_CLIENT_ID`, `KINDE_CLIENT_SECRET`, `KINDE_REDIRECT_URI` and `KINDE_SITE` were never read by the server: removed from `.env.example`, so Development needs no client secret.
+- **Checks:** 734 runs, 0 failures (8 new). Mutation checks 8/8 caught: any status accepted, the control skipped, a 401 from something other than the API, production's audience allowed, a loose address check, the `state` check dropped, `GET /me` used (it could create a production user), the token printed. `bin/check-docs` passes.
+- **Owner's steps (2026-12-12):** Development environment, app, API and email code set up; `.env` files switched; `kinde:unlink_users`; the simulator test user signed up again and Home showed its existing demo data (linked by verified email, no duplicate user).
+- **Proof (owner, 2026-12-12):** `bin/rails kinde:env_proof` → `PASS`: the development server accepted the token, production answered the API's 401.
+- **Simulator run (D-037) with the Development login, 2026-12-12:** `bin/e2e --task KINDE-ENV home` passed (report `test-runs/2026-12-12-KINDE-ENV-3/`, local).
+  - **Open:** an earlier attempt found the simulator signed out about 7 minutes after sign-up (the app sent no token, so its saved sign-in had expired and the refresh failed). Kinde's Development app then had a 1-day ID token instead of production's 1 hour; the access and refresh lifetimes were already the same (86,400 s and 1,296,000 s). The ID token doesn't decide expiry in SDK 1.3.1, so the cause is unconfirmed. Re-check: the next run, a day or more later, must start signed in.
+  - My shell runs Ruby 3.3.0, so `bin/e2e` needs `RBENV_VERSION=3.3.14` there; it stopped before any reset.
+- **Production's users (owner, 2026-12-12):** the simulator test user and other test accounts deleted; 1 user left (the owner). Development's token lifetimes set to production's (ID token 1 hour, access 1 day, refresh 15 days).
