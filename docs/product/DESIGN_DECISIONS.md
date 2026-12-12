@@ -563,7 +563,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 **Status:** Approved (owner, 2026-12-12). Built in DS1 (demo and cost safety, #85). Completes D-047's shared demo account. (D-057 stays reserved for the sync provider.)
 
 - **Why:** Kinde sign-in was email code only. A shared demo account can't hand codes to reviewers, and Apple's beta review needs working sign-in details. Kinde has no fixed test codes.
-- **Decision:** turn on Kinde's free **Password** method next to email code, in both environments (D-055 keeps settings alike).
+- **Decision:** select Kinde's free **Password** method, in both environments (D-055 keeps settings alike). Kinde allows one email method, so Password replaces Email code; users without a password still get a code.
   - **Demo user:** `demo@siobhan-ebert.dev`, forwarded to the owner by Cloudflare Email Routing, so reviewers never see a personal address. The owner sets a temporary password, signs in once, and changes it to a long random one, so reviewers never hit the forced change.
   - **The password** is given only on request and in App Store Connect's review notes, never committed (D-047). Change it after each review.
 - **Proven in Development (owner, 2026-12-12):** a user without a password still gets a code, so real users see no change. A user with a password gets the password screen, with "Sign in with a code" still offered.

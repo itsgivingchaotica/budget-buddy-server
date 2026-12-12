@@ -386,7 +386,7 @@ At `Paste the presigned link (hidden)`, press Cmd+V, then Return. Nothing appear
 
 **What's built:** a global AI cap for all users together (`AI_GLOBAL_DAILY_TOKEN_CAP`, default 600,000 tokens a day, about $0.11), and one shared demo account that a timer resets every night at 4:00 AM New York time, an hour after the backup. Outside development, the demo tasks touch **only** the user named by `DEMO_USER_ID` **and** flagged `demo` in the database. Anything else is refused (D-047). Reviewers sign in with a password, and real users keep the email code (D-058, demo account sign-in).
 
-**Owner checklist, in this order.** Kinde steps are in the **Production** environment (check the environment menu each time). AWS commands are on the Mac from `bb-server/`, after `aws login`, with `export AWS_REGION=us-east-2 AWS_PAGER=""`.
+**Owner checklist, in this order.** Every Kinde step here is in **Kinde Production**: check the environment menu at the top of Kinde each time. (Kinde Development is the one your Mac and phone use; leave it as it is.) AWS commands are on the Mac from `bb-server/`, after `aws login`, with `export AWS_REGION=us-east-2 AWS_PAGER=""`.
 
 ### 1. The demo address (done 2026-12-12)
 
@@ -396,28 +396,31 @@ At `Paste the presigned link (hidden)`, press Cmd+V, then Return. Nothing appear
 
 ### 2. Close sign-up, and prove it
 
-Kinde → Settings → Environment → Policies: **Allow self-sign up** off. It has been off since 2026-12-09, so only confirm it.
+In **Kinde Production**: Settings → Environment → Policies: **Allow self-sign up** off. It has been off since 2026-12-09, so only confirm it.
 
-**Proof that a new email can't create an account.** Open this address in a private browser window. First replace `PROD_DOMAIN` (Kinde → Settings → Applications → the mobile app → Details → Domain, without `https://`) and `PROD_CLIENT_ID` (the same page). Neither is secret.
+**Proof that a new email can't create an account.** Open this address in a private browser window. First replace `PROD_DOMAIN` (Kinde Production → Settings → Applications → the mobile app → Details → Domain, without `https://`) and `PROD_CLIENT_ID` (the same page). Neither is secret.
 
 ```text
-https://PROD_DOMAIN/oauth2/auth?response_type=code&client_id=PROD_CLIENT_ID&redirect_uri=budget-buddy-scheme%3A%2F%2Fkinde_callback&scope=openid&start_page=registration&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256
+https://PROD_DOMAIN/oauth2/auth?response_type=code&client_id=PROD_CLIENT_ID&redirect_uri=budget-buddy-scheme%3A%2F%2Fkinde_callback&scope=openid&start_page=registration&state=signupproof2026&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256
 ```
 
-Try to create an account with an address Kinde has never seen.
+Kinde needs `state` (any text of 8 or more characters); without it the page shows `invalid_state`.
 
-**Success:** Kinde refuses: no account is created, and no code is sent, or the code doesn't lead to an account. Afterwards, Users shows no new user. Record what the page said, in words, with no address.
+**Success:** the page says "The specified organization is not accepting registrations", so no email can create an account (owner, 2026-12-12). Record what the page said, in words, with no address.
 
-### 3. Password sign-in in production
+### 3. Password sign-in in Kinde Production
 
-Kinde → Settings → Environment → Applications → the mobile app → **Authentication** → turn on **Password** next to Email code → **Save**. Nothing else changes, and real users keep their codes (proven in Development, 2026-12-12).
+In **Kinde Production**: Settings → Environment → Applications → the mobile app → **Authentication** → select **Password** → **Save**. Kinde allows one email method, so Password replaces Email code. Users without a password still get a code, and users with one get the password screen with "Sign in with a code" offered (proven in Kinde Development, 2026-12-12).
 
-### 4. Create the demo user in Kinde
+**Check (browser, not the phone: the phone signs in through Kinde Development until IOS1):** in a private window, open the step 2 address with `start_page=login` in place of `start_page=registration`, and enter your own email. Kinde asks for a code, not a password. Entering it ends with "Failed to launch … no registered handler": that's expected, as the browser has no app to return to. Don't paste that address anywhere: it holds a one-time sign-in code.
+
+### 4. Create the demo user in Kinde Production
 
 1. Users → **Add user**: first name `Demo`, last name `Reviewer`, email `demo@siobhan-ebert.dev`.
 2. On that user: Admin actions → Manage passwords → **Set temporary password**. Make it with your password manager's generator (24+ characters), not in a terminal.
-3. In a private browser window, sign in once with the step 2 address, using `start_page=login` in place of `start_page=registration`. Use the temporary password. Kinde asks for a new one: make another long random password and save it in your password manager as "Budget Buddy demo (App Review)". After that, the browser can't open the app, so close the window.
-4. Copy the user's **Kinde ID** (`kp_` and 32 letters and digits) from the user's page. It isn't secret, but keep it out of issues.
+3. In a private browser window, sign in once with the step 3 check address and the demo email. The first time, Kinde sends a code to verify the address: it arrives in your inbox through Email Routing. Then it asks for the temporary password and a new one: make another long random password and save it in your password manager as "Budget Buddy demo (App Review)". It ends with the same "Failed to launch" message; close the window.
+4. **Check:** sign in again the same way. Kinde now goes straight to the password screen, with "Sign in with a code" underneath. That's what App Review will see.
+5. Copy the user's **Kinde ID** (`kp_` and 32 letters and digits) from the user's page. It isn't secret, but keep it out of issues.
 
 ⚠️ The demo password goes only into App Store Connect's review notes (IOS1) and your password manager. It never goes into the repo, issues or chat (D-047).
 
