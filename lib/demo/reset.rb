@@ -33,6 +33,12 @@ module Demo
         return COUNTS.index_with(0)
       end
 
+      wipe!(user)
+    end
+
+    # The deletion itself, for one user already checked by the caller
+    # (Account.check! above, or Account.designated! for the demo account).
+    def wipe!(user)
       account_ids = user.accounts.select(:id)
       ActiveRecord::Base.transaction do
         counts = {

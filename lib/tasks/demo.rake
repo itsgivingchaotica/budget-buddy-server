@@ -3,6 +3,14 @@
 #   bin/rails demo:generate[dir]   write the synthetic CSVs + golden.csv (default tmp/demo)
 #   bin/rails demo:seed            import them for the demo user through the real pipeline
 #   bin/rails demo:reset [USER_EMAIL=…]   a true first run: accounts, imports, plan data and onboarding answers gone
+#
+# DS1 (demo and cost safety, D-047), production as well as development, only
+# for the user named by DEMO_USER_ID and flagged demo (Demo::Account.designated!):
+#   bin/rails demo:reset                   (with DEMO_USER_ID set) the demo account back to a true first run
+#   bin/rails demo:seed                    (with DEMO_USER_ID set) synthetic demo data ending today
+#   bin/rails demo:nightly                 both; run by bb-demo-reset.timer at 4:00 AM New York time
+#   bin/rails "demo:provision[kp_…]"       creates the demo account's row and prints its DEMO_USER_ID
+# USER_EMAIL stays development-only.
 #   bin/rails demo:seed USER_EMAIL=you@example.com
 #   bin/rails "demo:home_state[normal]" [USER_EMAIL=…]   no_plan | normal | over, for Home screenshots
 #   bin/rails "demo:onboarding_state[interview]" [USER_EMAIL=…]   accounts | interview | merchants | plan, no answers
@@ -34,20 +42,48 @@ namespace :demo do
 
   desc "Take the demo user (or a USER_EMAIL demo account) back to a true first run: accounts, imports, plan data and onboarding answers (development only)"
   task reset: :environment do
-    email = ENV["USER_EMAIL"].presence || Demo::Reset::DEMO_EMAIL
-    counts = Demo::Reset.call(email:)
-    puts "Deleted for #{email == Demo::Reset::DEMO_EMAIL ? 'the demo user' : 'USER_EMAIL'}: #{counts}"
+    kind, target = Demo::Account.target!("reset", env: Rails.env, email: ENV["USER_EMAIL"], demo_user_id: ENV["DEMO_USER_ID"],
+                                         error: Demo::Reset::Refused)
+    if kind == :designated
+      puts "Deleted for the demo account ##{target.id}: #{Demo::Reset.wipe!(target)}"
+    else
+      counts = Demo::Reset.call(email: target)
+      puts "Deleted for #{target == Demo::Reset::DEMO_EMAIL ? 'the demo user' : 'USER_EMAIL'}: #{counts}"
+    end
   rescue Demo::Reset::Refused => e
     abort e.message
   end
 
   desc "Import the demo data for the demo user (or USER_EMAIL) through the real import pipeline"
   task seed: :environment do
-    user = Demo::Account.seed_user!(email: ENV["USER_EMAIL"], env: Rails.env)
-    Demo::Seeder.call(user:, generator: demo_generator, log: ->(line) { puts line })
+    kind, target = Demo::Account.target!("seed", env: Rails.env, email: ENV["USER_EMAIL"], demo_user_id: ENV["DEMO_USER_ID"])
+    user, generator =
+      if kind == :designated
+        # The demo account's data ends today, so Home and "this week" look lived in.
+        [target, Demo::Generator.new(end_on: ENV["END_ON"] ? Date.iso8601(ENV["END_ON"]) : UserClock.today(target))]
+      else
+        [Demo::Account.seed_user!(email: ENV["USER_EMAIL"], env: Rails.env), demo_generator]
+      end
+    Demo::Seeder.call(user:, generator:, log: ->(line) { puts line })
     puts "Demo data loaded for user ##{user.id}."
   rescue Demo::Account::Refused => e
     abort e.message
+  end
+
+  desc "DS1: reset the demo account (DEMO_USER_ID, flagged demo) and import fresh synthetic data ending today"
+  task nightly: :environment do
+    result = Demo::Nightly.call(demo_user_id: ENV["DEMO_USER_ID"])
+    puts "Demo account ##{result[:user_id]}: deleted #{result[:deleted].values.sum} rows, imported #{result[:inserted]} transactions"
+  rescue Demo::Account::Refused => e
+    abort "demo:nightly refused: #{e.message}"
+  end
+
+  desc "DS1: create the demo account's row for a Kinde user who has never signed in, and print its DEMO_USER_ID"
+  task :provision, [:kinde_id] => :environment do |_t, args|
+    user = Demo::Account.provision!(kinde_id: args[:kinde_id])
+    puts "The demo account is user ##{user.id}. Store DEMO_USER_ID=#{user.id} in Parameter Store."
+  rescue Demo::Account::Refused => e
+    abort "demo:provision refused: #{e.message}"
   end
 
   desc "Put the demo user (or USER_EMAIL) into a Home state for screenshots: no_plan, normal or over (development only)"

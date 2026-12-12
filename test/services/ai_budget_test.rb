@@ -55,6 +55,43 @@ class AiBudgetTest < ActiveSupport::TestCase
     ENV.delete("AI_DAILY_TOKEN_CAP")
   end
 
+  test "DS1 global cap: everyone's use together; once reached, every user is refused and Claude gets no request" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "3000"
+    AiBudget.record!(users(:two), :assistant, input_tokens: 1_900, output_tokens: 100) # everyone: 2,000
+    sdk = FakeSdk.new
+    ask(sdk) # user one has used nothing; 2,000 < 3,000, so it runs and adds 1,200 → 3,200
+    assert_equal [1, 3_200], [sdk.calls, AiBudget.used_today_by_everyone]
+    assert_raises(AiBudget::Exceeded) { ask(sdk) }
+    assert_raises(AiBudget::Exceeded) { ask(sdk, user: users(:two)) }
+    assert_raises(AiBudget::Exceeded) { AiBudget.check!(User.create!(kinde_id: "kp_new"), :assistant) }
+    assert_equal 1, sdk.calls
+    travel_to(Time.now.utc.tomorrow.beginning_of_day) { assert_nothing_raised { AiBudget.check!(@user, :assistant) } }
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
+  test "DS1: exactly at the global cap is refused; one token under is allowed" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "1000"
+    AiBudget.record!(users(:two), :assistant, input_tokens: 999, output_tokens: 0)
+    assert_nothing_raised { AiBudget.check!(@user, :categorize) }
+    AiBudget.record!(users(:two), :assistant, input_tokens: 1, output_tokens: 0)
+    assert_raises(AiBudget::Exceeded) { AiBudget.check!(@user, :categorize) }
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
+  test "DS1: the per-user cap still applies under the global one; blank settings mean the defaults" do
+    ENV["AI_DAILY_TOKEN_CAP"] = "1000"
+    AiBudget.record!(@user, :assistant, input_tokens: 1_000, output_tokens: 0)
+    assert_raises(AiBudget::Exceeded) { AiBudget.check!(@user, :assistant) }
+    assert_nothing_raised { AiBudget.check!(users(:two), :assistant) }
+    ENV["AI_DAILY_TOKEN_CAP"] = ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = ""
+    assert_equal [200_000, 600_000], [AiBudget.daily_cap, AiBudget.global_daily_cap]
+  ensure
+    ENV.delete("AI_DAILY_TOKEN_CAP")
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
   test "yesterday's usage doesn't count today" do
     ENV["AI_DAILY_TOKEN_CAP"] = "1000"
     AiUsage.create!(user: @user, day: AiBudget.today - 1, feature: "categorize", requests: 1, input_tokens: 5_000)

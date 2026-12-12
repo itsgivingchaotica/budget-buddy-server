@@ -46,6 +46,10 @@ services:
       KINDE_ISSUER_URL: ${KINDE_ISSUER_URL:?}
       KINDE_AUDIENCE: ${KINDE_AUDIENCE:?}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Optional (blank = the app's default). DS1: the global AI cap and the demo account.
+      AI_DAILY_TOKEN_CAP: ${AI_DAILY_TOKEN_CAP:-}
+      AI_GLOBAL_DAILY_TOKEN_CAP: ${AI_GLOBAL_DAILY_TOKEN_CAP:-}
+      DEMO_USER_ID: ${DEMO_USER_ID:-}
     # From inside the container, so OriginGuard lets it through (D-051).
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/up"]

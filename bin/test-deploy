@@ -200,8 +200,18 @@ check "live points at A" "releases/$SHA_A" "$(readlink "$BB_HOME/live")"
 check "restore drill copied out of the image" yes "$([ -x "$BB_HOME/live/restore-drill" ] && echo yes || echo no)"
 check "timer units installed" 2 "$(find "$BB_SYSTEMD_DIR" -name 'bb-backup.*' | wc -l | tr -d ' ')"
 check "timer enabled" yes "$(grep -qx 'enable --now bb-backup.timer' "$STUB/systemctl.log" && echo yes || echo no)"
+check "demo reset copied out of the image" yes "$([ -x "$BB_HOME/live/demo-reset" ] && echo yes || echo no)"
+check "demo reset timer units installed" 2 "$(find "$BB_SYSTEMD_DIR" -name 'bb-demo-reset.*' | wc -l | tr -d ' ')"
+check "demo reset timer enabled" yes "$(grep -qx 'enable --now bb-demo-reset.timer' "$STUB/systemctl.log" && echo yes || echo no)"
+check "demo reset shares the deploy lock" yes "$(grep -q 'flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset' "$BB_SYSTEMD_DIR/bb-demo-reset.service" && echo yes || echo no)"
+demo_status=0; demo_out="$("$BB_HOME/live/demo-reset" 2>&1)" || demo_status=$?
+check "demo reset refuses without DEMO_USER_ID" 1 "$demo_status"
+check "and says why" yes "$(grep -q "DEMO_USER_ID isn't set" <<<"$demo_out" && echo yes || echo no)"
+check "still no users after the refused demo reset" 0 "$(in_db 'select count(*) from users')"
+check "demo reset runs after the backup" "03:00 04:00" "$(sed -n 's/^OnCalendar=\*-\*-\* \([0-9:]*\):00 .*/\1/p' deploy/systemd/bb-backup.timer deploy/systemd/bb-demo-reset.timer | tr '\n' ' ' | sed 's/ $//')"
 if command -v systemd-analyze >/dev/null; then
   check "timer schedule is valid" 0 "$(systemd-analyze calendar "$(sed -n 's/^OnCalendar=//p' deploy/systemd/bb-backup.timer)" >/dev/null 2>&1; echo $?)"
+  check "demo reset schedule is valid" 0 "$(systemd-analyze calendar "$(sed -n 's/^OnCalendar=//p' deploy/systemd/bb-demo-reset.timer)" >/dev/null 2>&1; echo $?)"
 fi
 
 echo "== 2. Broken deploy (B) rolls back to A"

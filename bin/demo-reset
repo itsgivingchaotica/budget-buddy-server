@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# DS1 (demo and cost safety, D-047): the nightly demo reset, started by
+# bb-demo-reset.timer at 4:00 AM New York time (after the 3:00 AM backup),
+# holding the same /opt/bb/.lock as deploys and backups.
+#
+# Runs `bin/rails demo:nightly` inside the running app container. The task
+# touches only the user named by DEMO_USER_ID and flagged demo, and refuses
+# anything else (a non-zero exit, so the failed unit shows in
+# `systemctl status bb-demo-reset`). It prints counts only, never data.
+set -euo pipefail
+
+PROJECT="${BB_PROJECT:-bb}"
+web="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=web)"
+[[ -n "$web" ]] || { echo "demo-reset: the web container isn't running" >&2; exit 1; }
+
+exec docker exec "$web" ./bin/rails demo:nightly

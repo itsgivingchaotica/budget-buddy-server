@@ -1,6 +1,6 @@
 # Budget Buddy — production parameters (`/bb/prod/*`)
 
-**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-11
+**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-12 (DS1)
 
 Every value the production server reads from SSM Parameter Store (D-045, secrets in Parameter Store). CloudFormation can't create `SecureString` parameters, so `infra/bb-prod.yaml` creates none: the owner puts each one by hand with the commands below (D-049, the owner runs AWS). The deploy script (DEP1) copies every `/bb/prod/*` value into a root-only env file (mode 600) that Compose reads. The name after `/bb/prod/` is the environment variable's name.
 
@@ -21,7 +21,15 @@ Every value the production server reads from SSM Parameter Store (D-045, secrets
 | `KINDE_AUDIENCE` | yes | The production Kinde API's audience | `web` | Kinde: production → APIs |
 | `ANTHROPIC_API_KEY` | yes | An Anthropic key used **only** by production, under the console's spend limit | `web` | Anthropic console → API keys (new key, named `bb-prod`) |
 
-**Optional, add only if needed** (the app has defaults): `AI_DAILY_TOKEN_CAP`, `ANTHROPIC_CATEGORIZATION_MODEL`, `ANTHROPIC_ASSISTANT_MODEL`, `API_REQUESTS_PER_IP_PER_5MIN`, `RAILS_LOG_LEVEL`. DS1 adds `AI_GLOBAL_DAILY_TOKEN_CAP`.
+**Optional** (the app has defaults; `compose.production.yaml` passes these to `web`, blank meaning the default):
+
+| Name | What it holds | Default |
+|---|---|---|
+| `DEMO_USER_ID` | DS1 (demo and cost safety): the demo account's user id, printed by `demo:provision` (`infra/README.md`, DS1 step 5). Without it, the nightly demo reset refuses to run | none |
+| `AI_GLOBAL_DAILY_TOKEN_CAP` | DS1: tokens per day for all users together | 600,000 |
+| `AI_DAILY_TOKEN_CAP` | Tokens per user per day | 200,000 |
+
+**Not passed to the container today**, so setting them changes nothing until `compose.production.yaml` lists them: `ANTHROPIC_CATEGORIZATION_MODEL`, `ANTHROPIC_ASSISTANT_MODEL`, `API_REQUESTS_PER_IP_PER_5MIN`, `RAILS_LOG_LEVEL` (found in DS1).
 
 **Why there's no "previous" value at the start:** Parameter Store can't hold an empty value, and any placeholder would be accepted as a valid secret. The app treats a missing `ORIGIN_VERIFY_SECRET_PREVIOUS` as "no previous secret". Create it only during a rotation (D-051 steps), then delete it.
 

@@ -6,18 +6,25 @@
 # `record!` with the response's usage afterwards, so no Claude call can skip
 # the cap.
 #
+# DS1 (demo and cost safety, D-047): a second, global cap. All users together
+# may use AI_GLOBAL_DAILY_TOKEN_CAP tokens per UTC day (default 600,000, about
+# $0.11/day). `check!` tests both caps and raises the same Exceeded, so every
+# feature falls back exactly as it does for the per-user cap.
+#
 # It's a soft cap: two requests started at the same moment can both pass the
-# check, so a user can go over by at most one request's worth.
+# check, so a user (or everyone together) can go over by at most one request's
+# worth each.
 module AiBudget
   DEFAULT_DAILY_TOKEN_CAP = 200_000
+  DEFAULT_GLOBAL_DAILY_TOKEN_CAP = 600_000
 
   class Exceeded < StandardError; end
 
   module_function
 
-  def daily_cap
-    Integer(ENV.fetch("AI_DAILY_TOKEN_CAP", DEFAULT_DAILY_TOKEN_CAP))
-  end
+  # A blank value (Compose passes unset optional values as "") means the default.
+  def daily_cap = Integer(ENV["AI_DAILY_TOKEN_CAP"].presence || DEFAULT_DAILY_TOKEN_CAP)
+  def global_daily_cap = Integer(ENV["AI_GLOBAL_DAILY_TOKEN_CAP"].presence || DEFAULT_GLOBAL_DAILY_TOKEN_CAP)
 
   def today = Time.now.utc.to_date
 
@@ -25,9 +32,14 @@ module AiBudget
     AiUsage.where(user:, day: today).sum("input_tokens + output_tokens")
   end
 
+  def used_today_by_everyone
+    AiUsage.where(day: today).sum("input_tokens + output_tokens")
+  end
+
   def check!(user, feature)
     raise ArgumentError, "unknown AI feature #{feature}" unless AiUsage::FEATURES.include?(feature.to_s)
     raise Exceeded, "daily AI limit reached" if used_today(user) >= daily_cap
+    raise Exceeded, "daily AI limit reached for all users" if used_today_by_everyone >= global_daily_cap
   end
 
   # Atomic add, so concurrent requests never lose counts.

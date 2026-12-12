@@ -78,6 +78,38 @@ class AiLimitsTest < ActionDispatch::IntegrationTest
     ENV.delete("AI_DAILY_TOKEN_CAP")
   end
 
+  test "DS1: over the GLOBAL cap (other users' use) → the same 429, and the AI client gets no call" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "100"
+    AiBudget.record!(users(:two), :categorize, input_tokens: 100, output_tokens: 0)
+    sdk = CountingSdk.new
+    Categorization::Pipeline.stub(:ai_for, ->(user) { ClaudeStep.new(user, sdk) }) do
+      categorize!
+    end
+    assert_response :too_many_requests
+    assert_equal "ai_daily_cap_reached", response.parsed_body["error"]
+    assert_equal 0, sdk.calls
+    assert @mine.reload.needs_review
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
+  test "DS1: the GLOBAL cap during an import: rows go to review and the import still succeeds" do
+    Category.create!(name: "Groceries", slug: "groceries", kind: "spending", fixed_variable: "variable", active: true, position: 1)
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "1"
+    AiBudget.record!(users(:two), :categorize, input_tokens: 5, output_tokens: 0)
+    sdk = CountingSdk.new
+    upload = Rack::Test::UploadedFile.new(StringIO.new("date,description,amount\n2026-12-01,SAFEWAY #9,-20.00\n2026-12-02,ZQX THING,-3.00\n"),
+                                          "text/csv", original_filename: "dec.csv")
+    Categorization::Pipeline.stub(:ai_for, ->(user) { ClaudeStep.new(user, sdk) }) do
+      post api_v1_account_imports_url(accounts(:one_checking)), params: { file: upload }, headers: auth_headers
+    end
+    assert_response :created
+    assert_equal({ "memory" => 0, "rule" => 1, "ai" => 0, "needs_review" => 1 }, response.parsed_body["categorized"].slice("memory", "rule", "ai", "needs_review"))
+    assert_equal 0, sdk.calls
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
   test "under the cap the AI step runs once and its usage is recorded" do
     sdk = CountingSdk.new
     Categorization::Pipeline.stub(:ai_for, ->(user) { ClaudeStep.new(user, sdk) }) do

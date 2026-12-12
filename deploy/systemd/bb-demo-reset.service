@@ -1,0 +1,13 @@
+# DS1 (demo and cost safety, D-047): one nightly reset of the shared demo
+# account, started by bb-demo-reset.timer. Installed by deploy.sh from the live
+# release. flock shares /opt/bb/.lock with deploys and backups, so the reset
+# never overlaps either.
+[Unit]
+Description=Budget Buddy nightly demo account reset (DS1)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset
+Nice=10

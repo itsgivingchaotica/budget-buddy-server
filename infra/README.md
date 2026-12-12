@@ -1,6 +1,6 @@
 # Budget Buddy — production infrastructure (`infra/`)
 
-**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-08
+**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-12 (DS1)
 
 | File | What it is |
 |---|---|
@@ -381,3 +381,89 @@ At `Paste the presigned link (hidden)`, press Cmd+V, then Return. Nothing appear
 
 **4. Record it** in `docs/PROGRESS.md`: the date, the backup's name, PASS or FAIL. Nothing else.
 
+
+## Demo account and cost safety (DS1)
+
+**What's built:** a global AI cap for all users together (`AI_GLOBAL_DAILY_TOKEN_CAP`, default 600,000 tokens a day, about $0.11), and one shared demo account that a timer resets every night at 4:00 AM New York time, an hour after the backup. Outside development, the demo tasks touch **only** the user named by `DEMO_USER_ID` **and** flagged `demo` in the database. Anything else is refused (D-047). Reviewers sign in with a password, and real users keep the email code (D-058, demo account sign-in).
+
+**Owner checklist, in this order.** Kinde steps are in the **Production** environment (check the environment menu each time). AWS commands are on the Mac from `bb-server/`, after `aws login`, with `export AWS_REGION=us-east-2 AWS_PAGER=""`.
+
+### 1. The demo address (done 2026-12-12)
+
+`demo@siobhan-ebert.dev` is forwarded to you by Cloudflare Email Routing (Cloudflare → `siobhan-ebert.dev` → Email → Email Routing → Routing rules). Reviewers will see this address, so it isn't a personal one.
+
+**Check:** send an email to it from another account. It arrives in your inbox.
+
+### 2. Close sign-up, and prove it
+
+Kinde → Settings → Environment → Policies: **Allow self-sign up** off. It has been off since 2026-12-09, so only confirm it.
+
+**Proof that a new email can't create an account.** Open this address in a private browser window. First replace `PROD_DOMAIN` (Kinde → Settings → Applications → the mobile app → Details → Domain, without `https://`) and `PROD_CLIENT_ID` (the same page). Neither is secret.
+
+```text
+https://PROD_DOMAIN/oauth2/auth?response_type=code&client_id=PROD_CLIENT_ID&redirect_uri=budget-buddy-scheme%3A%2F%2Fkinde_callback&scope=openid&start_page=registration&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256
+```
+
+Try to create an account with an address Kinde has never seen.
+
+**Success:** Kinde refuses: no account is created, and no code is sent, or the code doesn't lead to an account. Afterwards, Users shows no new user. Record what the page said, in words, with no address.
+
+### 3. Password sign-in in production
+
+Kinde → Settings → Environment → Applications → the mobile app → **Authentication** → turn on **Password** next to Email code → **Save**. Nothing else changes, and real users keep their codes (proven in Development, 2026-12-12).
+
+### 4. Create the demo user in Kinde
+
+1. Users → **Add user**: first name `Demo`, last name `Reviewer`, email `demo@siobhan-ebert.dev`.
+2. On that user: Admin actions → Manage passwords → **Set temporary password**. Make it with your password manager's generator (24+ characters), not in a terminal.
+3. In a private browser window, sign in once with the step 2 address, using `start_page=login` in place of `start_page=registration`. Use the temporary password. Kinde asks for a new one: make another long random password and save it in your password manager as "Budget Buddy demo (App Review)". After that, the browser can't open the app, so close the window.
+4. Copy the user's **Kinde ID** (`kp_` and 32 letters and digits) from the user's page. It isn't secret, but keep it out of issues.
+
+⚠️ The demo password goes only into App Store Connect's review notes (IOS1) and your password manager. It never goes into the repo, issues or chat (D-047).
+
+### 5. After the DS1 PR is merged and deployed: create the demo account's row
+
+In a Session Manager session (`aws ssm start-session --target "$INSTANCE"`, with `INSTANCE` set as in the backups section):
+
+```bash
+sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails "demo:provision[kp_PASTE_THE_ID]"
+```
+
+**Success:** `The demo account is user #N. Store DEMO_USER_ID=N in Parameter Store.` If it's refused with "already has an account that isn't the demo account", stop and tell the Builder. The demo user must not sign in to the app before this step.
+
+### 6. Store `DEMO_USER_ID`, then redeploy so the app reads it
+
+On the Mac (replace `N`; it isn't secret):
+
+```bash
+aws ssm put-parameter --name /bb/prod/DEMO_USER_ID --type SecureString --value "N"
+```
+
+The app reads Parameter Store values at each deploy. On GitHub: Actions → **Deploy** → the latest successful run → **Re-run all jobs**.
+
+**Success:** the run is green.
+
+### 7. Run the reset once by hand
+
+In a Session Manager session:
+
+```bash
+sudo flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset
+```
+
+**Success:** `Demo account #N: deleted 0 rows, imported … transactions`, with no names or descriptions. Then, the next morning:
+
+```bash
+sudo systemctl list-timers bb-demo-reset.timer bb-backup.timer --no-pager
+sudo journalctl -u bb-demo-reset --since today --no-pager | tail -3
+```
+
+**Success:** both timers are listed with their next run, and today's log ends with the same kind of `Demo account #N: …` line.
+
+### 8. Today's AI use (counts only)
+
+```bash
+sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails runner 'AiUsage.where(day: 14.days.ago.to_date..).group(:day).sum("input_tokens + output_tokens").sort.each { |d, n| puts "#{d} #{n}" }'
+```
+
+It prints one date and one token count per day: no users and no text. The global cap is 600,000 a day, unless `/bb/prod/AI_GLOBAL_DAILY_TOKEN_CAP` says otherwise.

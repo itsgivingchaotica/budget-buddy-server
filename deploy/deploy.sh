@@ -144,27 +144,31 @@ roll_back() { # roll_back REASON
 
 # ---------------------------------------------------------------- extras
 # Files this release needs besides the three the document copies: the restore
-# drill and the backup timer's units (BK1). Copied from the same image.
+# drill and the backup timer's units (BK1), the demo reset and its timer's
+# units (DS1). Copied from the same image.
 copy_release_extras() {
   local rel="$BB_HOME/releases/$SHA" cid status=0
   cid="$(docker create "$BB_APP_REPO:$SHA")"
   docker cp "$cid:/rails/bin/restore-drill" "$rel/" >/dev/null &&
+    docker cp "$cid:/rails/bin/demo-reset" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/deploy/systemd" "$rel/systemd" >/dev/null || status=$?
   docker rm "$cid" >/dev/null
   return "$status"
 }
 
-# ---------------------------------------------------------------- 8. timer
-install_backup_timer() {
+# ---------------------------------------------------------------- 8. timers
+# The nightly backup (BK1) and the nightly demo reset (DS1).
+install_timers() {
   local unit changed=""
-  for unit in bb-backup.service bb-backup.timer; do
+  for unit in bb-backup.service bb-backup.timer bb-demo-reset.service bb-demo-reset.timer; do
     if ! cmp -s "$BB_HOME/live/systemd/$unit" "$SYSTEMD_DIR/$unit"; then
       install -m 644 "$BB_HOME/live/systemd/$unit" "$SYSTEMD_DIR/$unit" || return 1
       changed=1
     fi
   done
   if [[ -n "$changed" ]]; then systemctl daemon-reload || return 1; fi
-  systemctl enable --now bb-backup.timer >/dev/null 2>&1
+  systemctl enable --now bb-backup.timer >/dev/null 2>&1 &&
+    systemctl enable --now bb-demo-reset.timer >/dev/null 2>&1
 }
 
 # ---------------------------------------------------------------- main
@@ -179,7 +183,7 @@ check_token_format
 
 log "pulling images"
 compose_for "$SHA" pull --quiet
-copy_release_extras || fail "couldn't copy the restore drill and timer out of bb-app:${SHA:0:12}"
+copy_release_extras || fail "couldn't copy the restore drill, demo reset and timers out of bb-app:${SHA:0:12}"
 
 if docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1; then
   log "pre-deploy backup"
@@ -204,8 +208,8 @@ fi
 echo "$SHA" >"$CURRENT_FILE"
 ln -sfn "releases/$SHA" "$BB_HOME/live"
 log "live: ${SHA:0:12}"
-install_backup_timer || fail "${SHA:0:12} is live, but the nightly backup timer couldn't be installed"
-log "nightly backup timer installed (3:00 AM New York time)"
+install_timers || fail "${SHA:0:12} is live, but the nightly timers couldn't be installed"
+log "nightly timers installed (backup 3:00 AM, demo reset 4:00 AM, New York time)"
 
 # Keep the last 5 releases' files (ECR keeps the last 5 images); remove older
 # releases' images. A rollback pulls its images again.

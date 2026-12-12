@@ -219,6 +219,22 @@ class PlanDrafterTest < ActiveSupport::TestCase
     assert_equal %w[extra_keys missing_category], codes
   end
 
+  class NoCallSdk
+    def messages = self
+    def create(**) = raise("the global AI cap should have stopped this request")
+  end
+
+  test "DS1: the GLOBAL AI cap (other users' use) → the same fallback, recorded as ai_cap, with no request to Claude" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "100"
+    AiBudget.record!(users(:two), :plan, input_tokens: 100, output_tokens: 0)
+    answers("change_appetite" => "trim")
+    proposal = draft(AnthropicClient.new(sdk: NoCallSdk.new, logger: Logger.new(nil)))
+    assert_equal ["fallback", { "tries" => [], "error" => "ai_cap" }], [proposal.source, proposal.payload["checks"]]
+    assert_equal picks(draft(FakeClient.new(AiBudget::Exceeded.new("cap")))), picks(proposal), "the same plan as the per-user cap's fallback"
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
   test "a refusal, an outage or the AI cap → the fallback at once (no retry); keep everything never trims" do
     [AnthropicClient::Refused.new("no"), AnthropicClient::Unavailable.new("down"), AiBudget::Exceeded.new("cap")].each do |error|
       answers("change_appetite" => "trim")

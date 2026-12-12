@@ -451,6 +451,11 @@ sequenceDiagram
   - **Nightly:** `deploy/systemd/bb-backup.timer` at 03:00 America/New_York, `Persistent=true`; the service runs `flock /opt/bb/.lock /opt/bb/live/backup daily`, so it never overlaps a deploy.
   - **Restore drill:** `sudo /opt/bb/live/restore-drill` in a Session Manager shell. It reads a presigned link (made by the owner on the Mac, 5 minutes) from a hidden prompt, accepts only a `.dump` in the backup bucket, downloads onto the server, checks the SHA-256 recorded in the manifest, restores into a throwaway `postgres:17.12` container with no network, recomputes the manifest and compares. Prints the backup's name and `PASS`/`FAIL` (table names at most); always removes the container and file.
   - `bin/test-deploy` covers the nightly backup and the drill (pass, corrupted dump, mismatched data, missing manifest, expired link, another bucket, nothing left behind, no row text in output) and, on Linux, the deploy lock.
+- **Demo and cost safety (DS1):**
+  - **Global AI cap:** `AiBudget.check!` also refuses once all users together have used `AI_GLOBAL_DAILY_TOKEN_CAP` tokens today (UTC, default 600,000), with the same `Exceeded` as the per-user cap, so each feature's fallback is unchanged.
+  - **Demo account:** `users.demo`, set only by the owner-run `demo:provision`. Outside development, `demo:reset`, `demo:seed` and `demo:nightly` act only on `DEMO_USER_ID` when that user is flagged and no other is (`Demo::Account.designated!`).
+  - **Nightly reset:** `deploy/systemd/bb-demo-reset.timer` at 04:00 America/New_York; the service runs `flock /opt/bb/.lock /opt/bb/live/demo-reset`, which runs `demo:nightly` in the web container: a true first run, then synthetic data ending today through the real import pipeline.
+  - **Hosts:** `config.hosts` comes from `AppHosts.from(APP_HOSTS)` (the origin's name only); `/up` is exempt.
 - **Not present:** Kamal, Fly, Render or a Procfile.
 - **Client:** no `eas.json` or other build or release config. ⚠️ Development appears to run through `expo start` only.
 
