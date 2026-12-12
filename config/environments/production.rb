@@ -84,12 +84,10 @@ Rails.application.configure do
   config.active_record.dump_schema_after_migration = false
 
   # Enable DNS rebinding protection and other `Host` header attacks.
-  # APP_HOSTS: comma-separated host names this server answers to. Required: an
-  # empty list would switch the check off.
-  app_hosts = ENV.fetch("APP_HOSTS", "").split(",").map(&:strip).reject(&:empty?)
-  raise "APP_HOSTS must list the host names this server answers to" if app_hosts.empty?
-
-  config.hosts = app_hosts
-  # The health check asks for localhost.
-  config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+  # APP_HOSTS: the host names this server answers to (lib/app_hosts.rb, DS1).
+  # Required: an empty list would switch the check off. The health check asks
+  # for localhost, so /up is exempt.
+  require_relative "../../lib/app_hosts"
+  config.hosts = AppHosts.from(ENV["APP_HOSTS"])
+  config.host_authorization = { exclude: AppHosts::EXCLUDE }
 end

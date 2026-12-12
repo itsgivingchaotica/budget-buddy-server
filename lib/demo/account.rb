@@ -19,6 +19,55 @@ module Demo
 
     module_function
 
+    # DS1 (demo and cost safety, D-047): the shared demo account, the only one
+    # the demo tasks may touch outside development. It must be the user named
+    # by DEMO_USER_ID AND be flagged `demo`, and no other user may carry the
+    # flag. Anything else is refused, so a wrong ID can't wipe a real account.
+    def designated!(demo_user_id:, error: Refused)
+      id = demo_user_id.to_s.strip
+      raise error, "DEMO_USER_ID isn't set" if id.empty?
+      raise error, "DEMO_USER_ID must be a user id (digits only)" unless id.match?(/\A[1-9]\d{0,18}\z/)
+
+      user = User.find_by(id:) or raise error, "DEMO_USER_ID names no user"
+      raise error, "user ##{id} isn't flagged as the demo account; refusing" unless user.demo?
+      raise error, "another user is also flagged as demo; refusing" if User.where(demo: true).where.not(id:).exists?
+
+      user
+    end
+
+    # Which account demo:reset and demo:seed act on:
+    #   - USER_EMAIL: a development-only demo account (refused anywhere else);
+    #   - DEMO_USER_ID: the designated demo account (development or production);
+    #   - neither: the built-in demo user, development only.
+    # Returns [:designated, user] or [:email, email].
+    def target!(task, env:, email:, demo_user_id:, error: Refused)
+      if email.to_s.strip.present?
+        check!(task, email:, env:, error:)
+        return [:email, email.strip]
+      end
+      return [:designated, designated!(demo_user_id:, error:)] if demo_user_id.to_s.strip.present?
+
+      check!(task, email: Reset::DEMO_EMAIL, env:, error:)
+      [:email, Reset::DEMO_EMAIL]
+    end
+
+    # demo:provision (owner-run, production): creates the demo account's row for
+    # a Kinde user who has never signed in, flagged `demo`. An existing row is
+    # never flagged (it could be a real person's), except to confirm the demo
+    # account itself.
+    def provision!(kinde_id:)
+      sub = kinde_id.to_s.strip
+      raise Refused, "that isn't a Kinde user ID (kp_ followed by 32 letters and digits)" unless sub.match?(/\Akp_[0-9a-f]{32}\z/)
+
+      user = User.find_by(kinde_id: sub)
+      raise Refused, "that Kinde user already has an account that isn't the demo account; refusing" if user && !user.demo?
+      raise Refused, "another user is already the demo account; refusing" if User.where(demo: true).where.not(kinde_id: sub).exists?
+
+      user ||= User.create!(kinde_id: sub, first_name: "Demo", last_name: "Reviewer", demo: true)
+      FinancialProfile.find_or_create_by!(user:)
+      user
+    end
+
     def demo?(email)
       address = email.to_s.strip.downcase
       return true if BUILT_IN.include?(address)

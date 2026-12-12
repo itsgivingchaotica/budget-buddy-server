@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_29_110000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_12_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -362,6 +362,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_29_110000) do
     t.datetime "updated_at", null: false
     t.string "picture"
     t.string "kinde_id"
+    t.boolean "demo", default: false, null: false
     t.index "lower((email)::text)", name: "index_users_on_lower_email", unique: true
     t.index ["kinde_id"], name: "index_users_on_kinde_id", unique: true
   end

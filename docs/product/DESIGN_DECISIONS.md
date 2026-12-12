@@ -428,6 +428,11 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 - Self sign-up closed in Kinde production; the owner invites the 1–3 real users by hand. One shared demo account, reset nightly; its sign-in details are never committed.
 - `demo:reset` touches only `DEMO_USER_ID`, refuses non-demo users, and is tested to leave other users' rows unchanged. Web sign-in (WEB1) moved to M4 (D-053). Cost guard: `AI_GLOBAL_DAILY_TOKEN_CAP` plus an Anthropic monthly spend limit.
+- **As built in DS1 (#85; owner, 2026-12-12):**
+  - **Global cap: 600,000 tokens a day**, all users together. That's the demo account's 200,000 plus two real users at their own 200,000 each. At Haiku 5.5 list prices ($0.10/MTok input, $0.50/MTok output) the worst case is about $0.30 a day. Raise it if real users hit it.
+  - **Demo safety:** the reset and seed run only for the user named by `DEMO_USER_ID` **and** marked as the demo account; `USER_EMAIL` is refused in production. The nightly reset runs at 4:00 AM New York time under the deploy lock.
+  - **Hosts:** production accepts only the origin name. CloudFront doesn't forward the visitor's `Host` (D-043's origin request policy), so Rails never sees the CloudFront address. Only `/up` is exempt.
+  - **Found:** the production Compose file wasn't passing optional settings to the app, including the per-user AI cap. It now passes both caps and `DEMO_USER_ID`.
 
 ---
 
@@ -550,6 +555,20 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
   4. **Bank file fallback (IMP2, #89):** OFX/QFX ("Quicken") downloads, one standard parser, for any bank the chosen provider misses. This replaces IMP2's bank-by-bank CSV profiles as the default file path; a CSV profile is added only for a bank with no OFX.
 - **Rejected for now: screenshots to transactions.** On-device text recognition (no Claude) can read a screenshot, but Venmo's feed shows relative dates ("2d") and cut-off notes, and overlapping screenshots produce duplicates that can't be matched safely. Venmo's own CSV holds exact dates, amounts and IDs. Revisit only if a source has no export and no sync.
 - **Q-44** becomes: which banks and card issuers SYNC0 must cover.
+
+---
+
+## D-058 — Demo account sign-in: password alongside email code
+
+**Status:** Approved (owner, 2026-12-12). Built in DS1 (demo and cost safety, #85). Completes D-047's shared demo account. (D-057 stays reserved for the sync provider.)
+
+- **Why:** Kinde sign-in was email code only. A shared demo account can't hand codes to reviewers, and Apple's beta review needs working sign-in details. Kinde has no fixed test codes.
+- **Decision:** select Kinde's free **Password** method, in both environments (D-055 keeps settings alike). Kinde allows one email method, so Password replaces Email code; users without a password still get a code.
+  - **Demo user:** `demo@siobhan-ebert.dev`, forwarded to the owner by Cloudflare Email Routing, so reviewers never see a personal address. The owner sets a temporary password, signs in once, and changes it to a long random one, so reviewers never hit the forced change.
+  - **The password** is given only on request and in App Store Connect's review notes, never committed (D-047). Change it after each review.
+- **Proven in Development (owner, 2026-12-12):** a user without a password still gets a code, so real users see no change. A user with a password gets the password screen, with "Sign in with a code" still offered.
+- **Risks accepted:** 5 wrong passwords lock the demo for 5 minutes. The account holds synthetic data only, is reset nightly, and is limited by the global AI cap.
+- **Rejected:** a separate password-only Kinde app (a TestFlight build carries one client ID); the owner forwarding codes (reviewers can't wait).
 
 ---
 

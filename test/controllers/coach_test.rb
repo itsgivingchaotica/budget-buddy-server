@@ -46,6 +46,21 @@ class CoachTest < ActionDispatch::IntegrationTest
     assert response.parsed_body["message"].present?
   end
 
+  # A Claude SDK that must never be reached.
+  class NoCallSdk
+    def messages = self
+    def create(**) = raise("the global AI cap should have stopped this request")
+  end
+
+  test "DS1: the GLOBAL AI cap (other users' use) → the same 429 ai_cap_reached, with no request to Claude" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "100"
+    AiBudget.record!(users(:two), :assistant, input_tokens: 100, output_tokens: 0)
+    ask(AnthropicClient.new(sdk: NoCallSdk.new, logger: Logger.new(nil)))
+    assert_equal [429, "ai_cap_reached", Api::V1::CoachController::CAP_REACHED], [response.status, *response.parsed_body.values_at("error", "message")]
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
   test "the question never reaches the request log (filtered)" do
     log = StringIO.new
     old = Rails.logger

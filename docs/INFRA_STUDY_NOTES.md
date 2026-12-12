@@ -1,6 +1,6 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-11 (KINDE-ENV)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-12 (DS1)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
@@ -446,3 +446,48 @@ All on 2026-12-12, in the Kinde dashboard and on the Mac.
 
 5. **What broke when you moved to the new environment, and why not just match users by email?**
    Every user got a new ID, so existing development rows no longer matched. Matching on any email would let someone claim an account with an address they don't own, so the server links only on an email Kinde has verified, and never replaces an existing link.
+
+## DS1 — Demo and cost safety (#85)
+
+### The concept in plain words
+
+- **A systemd timer** is Linux's built-in scheduler, like cron but with two extras: it logs every run to the journal (`journalctl -u <name>`), and `Persistent=true` runs a missed job once when the server comes back.
+- **A lock file shared by jobs** (`flock /opt/bb/.lock`) means only one of them runs at a time: a deploy, the 3:00 AM backup or the 4:00 AM demo reset. The others wait.
+- **Defense in depth for a destructive job.** The nightly reset deletes data, so it needs two independent keys: the user ID in configuration and a flag in the database. A typo in one can't point it at a real person.
+- **A global budget alongside a per-user one** caps total spend, however many accounts are busy at once, including a shared demo account that many reviewers use.
+- **Host authorization:** Rails answers only requests addressed to names on its list. That defends against DNS rebinding and forged `Host` headers.
+
+### How Budget Buddy uses it
+
+- `bb-demo-reset.timer` fires at 04:00 America/New_York. It runs `bb-demo-reset.service`, which runs `flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset`. That script runs `bin/rails demo:nightly` inside the running app container with `docker exec`, so it uses the app's own configuration and database connection.
+- `demo:nightly` refuses unless `DEMO_USER_ID` names a user with `demo = true`, and no other user has the flag. Only the owner-run `demo:provision` sets the flag; no API parameter can.
+- `deploy.sh` copies the script and both units out of the release's image, and installs and enables them after a healthy deploy, the same way as BK1's backup timer.
+- `AiBudget.check!` raises the same `Exceeded` for either cap, so every feature's fallback stays exactly the same.
+- `APP_HOSTS` holds only the origin's name. CloudFront doesn't forward the visitor's `Host`, so Rails never sees the CloudFront address.
+
+### The trade-off and its alternative
+
+- **A container-level cron (rejected):** a second scheduler inside Docker, with no journal and no shared lock with deploys.
+- **A GitHub Actions schedule calling SSM (rejected):** it would need the deploy role to send a second command, which D-054 deliberately forbids.
+- **One global cap means one busy day blocks everyone.** At about $0.11/day worst case, the owner chose cost certainty over availability. The per-user cap (200,000) keeps any one account, the demo included, from using more than a third of it.
+
+### Commands the owner ran
+
+_Filled in after the owner's checklist (`infra/README.md`, DS1)._
+
+### Interview questions (with short model answers)
+
+1. **Why a systemd timer rather than cron for the nightly reset?**
+   It's already on the server, logs each run to the journal, catches up on a missed run with `Persistent=true`, and starts the job as a unit I can check with `systemctl status`. Deploys install it from the same reviewed release.
+
+2. **How do you stop the nightly reset from ever deleting a real user's data?**
+   Two independent keys: the ID in Parameter Store and a demo flag in the database that only an owner-run task sets. If they disagree, or two users are flagged, it refuses. A test checksums every other user's rows before and after.
+
+3. **What happens if the demo reset and a deploy start at the same moment?**
+   Both take the same file lock (`flock`). Whichever comes second waits up to 30 minutes, so the reset never runs against a half-migrated database.
+
+4. **Why have a global AI cap when there's already a per-user one?**
+   The per-user cap bounds one account; the global one bounds the bill. A shared demo account used by many reviewers, or several users at once, can't push spend past about $0.11 a day.
+
+5. **Your API sits behind CloudFront. Which host names should Rails accept?**
+   Only what actually arrives. We don't forward the viewer's Host, so CloudFront sends the origin's name, and that's the only name allowed. Anything else gets 403, which blocks DNS rebinding and Host header tricks.

@@ -1,0 +1,12 @@
+# DS1 (demo and cost safety, D-047): reset the demo account at 4:00 AM New
+# York time every night, an hour after the backup (follows daylight saving).
+# Persistent: if the server was off at 4:00, it runs once when it's back.
+[Unit]
+Description=Nightly demo account reset at 4:00 AM Eastern (DS1)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 America/New_York
+Persistent=true
+
+[Install]
+WantedBy=timers.target

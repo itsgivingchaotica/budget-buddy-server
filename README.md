@@ -156,7 +156,7 @@ bin/rails test
 
 </details>
 
-Server variables (names only): `KINDE_ISSUER_URL`, `KINDE_AUDIENCE` (both required to boot; development has its own Kinde environment and audience, so its sign-ins don't work in production, D-055), `ANTHROPIC_API_KEY`, optional `ANTHROPIC_CATEGORIZATION_MODEL` / `ANTHROPIC_ASSISTANT_MODEL` (default `claude-haiku-5-5`) and `AI_DAILY_TOKEN_CAP` (default 200,000 tokens per user per day).
+Server variables (names only): `KINDE_ISSUER_URL`, `KINDE_AUDIENCE` (both required to boot; development has its own Kinde environment and audience, so its sign-ins don't work in production, D-055), `ANTHROPIC_API_KEY`, optional `ANTHROPIC_CATEGORIZATION_MODEL` / `ANTHROPIC_ASSISTANT_MODEL` (default `claude-haiku-5-5`) `AI_DAILY_TOKEN_CAP` (default 200,000 tokens per user per day) and `AI_GLOBAL_DAILY_TOKEN_CAP` (default 600,000 tokens a day for all users together), and `DEMO_USER_ID` (production's demo account; leave it unset on the Mac).
 
 **Demo data** (development only, demo accounts only):
 

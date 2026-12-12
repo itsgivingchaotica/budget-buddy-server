@@ -121,6 +121,21 @@ class Onboarding::FollowUpsTest < ActiveSupport::TestCase
     assert_equal 1, later.calls.size, "tried again after the failures"
   end
 
+  class NoCallSdk
+    def messages = self
+    def create(**) = raise("the global AI cap should have stopped this request")
+  end
+
+  test "DS1: the GLOBAL AI cap (other users' use) → no follow-ups now, nothing stored, no request to Claude" do
+    ENV["AI_GLOBAL_DAILY_TOKEN_CAP"] = "100"
+    AiBudget.record!(users(:two), :onboarding, input_tokens: 100, output_tokens: 0)
+    answers("side_income" => "yes")
+    assert_equal [], follow_ups(AnthropicClient.new(sdk: NoCallSdk.new, logger: Logger.new(nil)))
+    assert_nil @user.reload.financial_profile.answers["follow_ups_asked"]
+  ensure
+    ENV.delete("AI_GLOBAL_DAILY_TOKEN_CAP")
+  end
+
   test "a successful call that chooses none is stored, so it isn't asked again" do
     answers("side_income" => "yes")
     assert_equal [], follow_ups(FakeClient.new({ "follow_ups" => [] }))
