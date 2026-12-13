@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# PRIV1 (privacy basics): export one user's data to S3, for the owner to share
+# by a short-lived link. Run on the server through Session Manager:
+#
+#   sudo /opt/bb/live/user-export <user id>
+#
+# 1. `bin/rails user:export[ID]` writes a zip inside the app container
+#    (README, data.json, one CSV per table; file mode 600).
+# 2. It's copied to a private temporary folder on the server and uploaded with
+#    one PUT under exports/, encrypted with the backup key, under a random name.
+#    The server can add files there but never read, list or delete them (INF1).
+# 3. Both copies on the server are removed, whatever happens.
+#
+# S3 deletes exports after 1 day (old versions too). The owner then makes a
+# link on the Mac with `aws s3 presign` (infra/README.md), so the file never
+# lands on the Mac. Prints counts, the object name and its size, never data.
+set -euo pipefail
+
+ID="${1:-}"
+[[ "$ID" =~ ^[1-9][0-9]{0,18}$ ]] || { echo "usage: user-export <user id>" >&2; exit 2; }
+
+BB_HOME="${BB_HOME:-/opt/bb}"
+PROJECT="${BB_PROJECT:-bb}"
+# shellcheck source=/dev/null
+source "$BB_HOME/infra.env"
+: "${BB_BACKUP_BUCKET:?}" "${BB_BACKUP_KEY_ARN:?}"
+
+web="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=web)"
+[[ -n "$web" ]] || { echo "user-export: the web container isn't running" >&2; exit 1; }
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+inner="/rails/tmp/exports/user-$ID-$stamp.zip"
+work="$(mktemp -d)"
+chmod 700 "$work"
+cleanup() {
+  rm -rf "$work"
+  docker exec "$web" rm -f "$inner" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker exec -e OUT="$inner" "$web" ./bin/rails "user:export[$ID]"
+docker cp "$web:$inner" "$work/export.zip" >/dev/null
+
+key="exports/$stamp-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n').zip"
+used_key="$(aws s3api put-object --bucket "$BB_BACKUP_BUCKET" --key "$key" --body "$work/export.zip" \
+  --server-side-encryption aws:kms --ssekms-key-id "$BB_BACKUP_KEY_ARN" --bucket-key-enabled \
+  --checksum-algorithm SHA256 --query SSEKMSKeyId --output text)"
+[[ "$used_key" == "$BB_BACKUP_KEY_ARN" ]] || { echo "user-export: $key stored without the backup key" >&2; exit 1; }
+
+echo "user-export: uploaded $key ($(wc -c <"$work/export.zip" | tr -d ' ') bytes), encrypted with the backup key; S3 deletes it after 1 day"
+echo "user-export: no copy left on the server. Next, on the Mac: infra/README.md, \"Export or delete one user's data\""

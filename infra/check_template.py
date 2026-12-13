@@ -122,8 +122,9 @@ def check(template):
     )
     puts = json.dumps([s["Resource"] for s in role_statements(res, "InstanceRole")
                        if "s3:PutObject" in as_list(s["Action"])])
-    expect("/daily/*" in puts and "/predeploy/*" in puts and '/*"' not in puts.replace("/daily/*", "").replace("/predeploy/*", ""),
-           "InstanceRole: PutObject only under daily/ and predeploy/")
+    expect("/daily/*" in puts and "/predeploy/*" in puts and "/exports/*" in puts
+           and '/*"' not in puts.replace("/daily/*", "").replace("/predeploy/*", "").replace("/exports/*", ""),
+           "InstanceRole: PutObject only under daily/, predeploy/ and exports/ (PRIV1)")
 
     # --- KMS key policy: instance GenerateDataKey only; Decrypt only for the owner
     for s in statements(res["BackupKey"]["Properties"]["KeyPolicy"]):
@@ -165,6 +166,11 @@ def check(template):
            and sse["ServerSideEncryptionByDefault"].get("KMSMasterKeyID") == {"Fn::GetAtt": ["BackupKey", "Arn"]}
            and sse.get("BucketKeyEnabled") is True,
            "BackupBucket: SSE-KMS with BackupKey and a Bucket Key")
+    rules = {r["Id"]: r for r in bucket["LifecycleConfiguration"]["Rules"]}
+    exports = rules.get("expire-exports", {})
+    expect(exports.get("Status") == "Enabled" and exports.get("Prefix") == "exports/" and exports.get("ExpirationInDays") == 1
+           and exports.get("NoncurrentVersionExpiration") == {"NoncurrentDays": 1},
+           "BackupBucket: exports/ expire after 1 day, old versions too (PRIV1)")
     tls = [s for s in statements(res["BackupBucketPolicy"]["Properties"]["PolicyDocument"]) if s["Effect"] == "Deny"]
     expect(any(s.get("Condition", {}).get("Bool", {}).get("aws:SecureTransport") == "false" for s in tls),
            "BackupBucketPolicy: deny non-TLS requests")

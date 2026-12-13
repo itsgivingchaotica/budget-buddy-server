@@ -456,6 +456,12 @@ sequenceDiagram
   - **Demo account:** `users.demo`, set only by the owner-run `demo:provision`. Outside development, `demo:reset`, `demo:seed` and `demo:nightly` act only on `DEMO_USER_ID` when that user is flagged and no other is (`Demo::Account.designated!`).
   - **Nightly reset:** `deploy/systemd/bb-demo-reset.timer` at 04:00 America/New_York; the service runs `flock /opt/bb/.lock /opt/bb/live/demo-reset`, which runs `demo:nightly` in the web container: a true first run, then synthetic data ending today through the real import pipeline.
   - **Hosts:** `config.hosts` comes from `AppHosts.from(APP_HOSTS)` (the origin's name only); `/up` is exempt.
+- **User data (PRIV1, privacy basics):**
+  - `UserData` (`lib/user_data.rb`): `OWNED` maps every table to the SQL that picks one user's rows, in delete order (children first); `SHARED` lists the rest (categories, Rails' own). A test fails when a table is in neither.
+  - `user:export[id]` writes a zip (README, `data.json`, a CSV per table; mode 600). `bin/user-export <id>` runs it in the web container, copies it to a private temp folder and uploads it under `exports/<UTC stamp>-<random>.zip` with the backup key, then removes both copies. The instance role may `PutObject` under `daily/`, `predeploy/` and `exports/` only; the `expire-exports` lifecycle rule deletes exports and their old versions after 1 day.
+  - `user:delete[id]` is a dry run (counts) unless `CONFIRM=<id>`; it deletes every owned row in one transaction, checks none is left, and refuses the demo account.
+  - `bin/log-check` counts log lines (this project's containers and the `bb-*` units) containing any transaction description, account, goal or bill name, or a person's name or email (6+ characters), case-insensitively; prints counts only.
+  - The privacy note is the client's `LegalNote` ("privacy"), opened from Welcome and the account sheet.
 - **Not present:** Kamal, Fly, Render or a Procfile.
 - **Client:** no `eas.json` or other build or release config. ⚠️ Development appears to run through `expo start` only.
 

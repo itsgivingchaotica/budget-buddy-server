@@ -151,6 +151,8 @@ copy_release_extras() {
   cid="$(docker create "$BB_APP_REPO:$SHA")"
   docker cp "$cid:/rails/bin/restore-drill" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/bin/demo-reset" "$rel/" >/dev/null &&
+    docker cp "$cid:/rails/bin/user-export" "$rel/" >/dev/null &&
+    docker cp "$cid:/rails/bin/log-check" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/deploy/systemd" "$rel/systemd" >/dev/null || status=$?
   docker rm "$cid" >/dev/null
   return "$status"
@@ -183,7 +185,7 @@ check_token_format
 
 log "pulling images"
 compose_for "$SHA" pull --quiet
-copy_release_extras || fail "couldn't copy the restore drill, demo reset and timers out of bb-app:${SHA:0:12}"
+copy_release_extras || fail "couldn't copy the restore drill, demo reset, user export, log check and timers out of bb-app:${SHA:0:12}"
 
 if docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1; then
   log "pre-deploy backup"
