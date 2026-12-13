@@ -137,6 +137,7 @@ Left to spend over the calendar week; uncategorized counts as spending; conserva
 
 - **Welcome:** Option A "forest morning" on the canvas page "Welcome & account": light Birch screen; forest-clearing illustration with the mascot on a tree stump beside a jar of saved acorns; two-tone "Budget / Buddy" name; tagline from the brief; Pine "Sign in" and outlined "Create an account"; one-line Terms and Privacy. Option B "Buddy note" (dark Pine, mascot on a banknote) kept on the canvas as a rejected alternative.
 - **After sign-in:** ~~no accounts → Activity tab (first run); otherwise Home.~~ Amended by D-041 (2026-12-01): always Home; a user with no plan sees the set-up or plan card there.
+- Amended 2026-12-13 (owner; found in PRIV1 (privacy basics), #86): while sign-up is closed (D-047), Welcome hides "Create an account". In its place, a short line says "Budget Buddy is invite only for now.", next to the privacy note link. A build setting decides it, closed by default in every build, so reopening sign-up later needs no code change. Built in PRIV1's client PR, which already touches Welcome for the privacy link.
 - **Sign-in and create-account forms** stay Kinde's hosted pages; the owner brands them in the Kinde dashboard (logo, colours).
 - **Log out:** moves from the Home placeholder to an account sheet opened from the user's initial on Home; no confirm dialog.
 
@@ -418,6 +419,7 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 - **Amended 2026-12-10 (owner; BK1 (encrypted backups and restore drill), #84): the drill checks against a manifest taken with the dump, not against live production.** Production keeps changing after a backup, so a live comparison would fail for harmless reasons.
   - `bin/backup` exports one Postgres snapshot and uses it for both `pg_dump --snapshot` and a manifest: each table's row count and checksum, with nothing else. The checksum session is fixed (UTC, ISO dates, `extra_float_digits=3`), and the restore uses the same pinned Postgres 17 image, so the text forms match.
   - The manifest is kept on the server (root only) **and uploaded next to the dump** with the same encryption, so a restore onto a new server can be verified too.
+  - Retention is up to 37 days, not 30 (found in PRIV1, 2026-12-13): a dump expires after 30 days, but versioning keeps it as an old version for 7 more. The privacy note says 37; the stack stays as it is.
   - The drill reads the presigned link from a hidden prompt and refuses any other bucket. The throwaway container has no network. It prints `PASS`/`FAIL`, the backup's name and table names at most, and always cleans up.
 
 ---

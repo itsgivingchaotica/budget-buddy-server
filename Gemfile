@@ -50,6 +50,10 @@ gem "rack-attack", "~> 6.8"
 # PRIV1 (privacy basics): one user's data export as a zip (owner-run rake task).
 gem "rubyzip", "~> 2.4", require: false
 
+# CSV import, demo data and exports read and write CSV. It leaves Ruby's default
+# gems in 3.4, so it's named here (DS1 follow-ups, #107).
+gem "csv", "~> 3.3"
+
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
   gem "debug", platforms: %i[ mri windows ]

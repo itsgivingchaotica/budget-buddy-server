@@ -454,14 +454,19 @@ In a Session Manager session:
 sudo flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset
 ```
 
-**Success:** `Demo account #N: deleted 0 rows, imported … transactions`, with no names or descriptions. Then, the next morning:
+**Success:** `Demo account #N: deleted 1 rows, imported … transactions`, with no names or descriptions. The first run deletes 1 row: the new account's empty onboarding answers being cleared. Later runs delete the previous night's data (about 1,150 rows). The `[ai] feature=categorize …` lines above it are expected (counts only): the synthetic data goes through the real import pipeline. The `csv` warning is harmless.
+
+A reset run by hand doesn't appear in `journalctl`: only timer runs do. So check the next morning:
 
 ```bash
 sudo systemctl list-timers bb-demo-reset.timer bb-backup.timer --no-pager
-sudo journalctl -u bb-demo-reset --since today --no-pager | tail -3
 ```
 
-**Success:** both timers are listed with their next run, and today's log ends with the same kind of `Demo account #N: …` line.
+```bash
+sudo journalctl -u bb-demo-reset --since yesterday --no-pager | tail -3
+```
+
+**Success:** both timers are listed with their next run (a narrow window cuts the columns; widen it to read them), and the log ends with `Demo account #N: deleted … rows, imported … transactions` at 09:00 UTC (4:00 AM New York time), then `Finished bb-demo-reset.service`. First unattended run: 2026-12-13, `deleted 1147 rows, imported 1075 transactions`.
 
 ### 8. Today's AI use (counts only)
 
