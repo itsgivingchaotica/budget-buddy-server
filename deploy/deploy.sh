@@ -174,6 +174,12 @@ install_timers() {
 }
 
 # ---------------------------------------------------------------- main
+# First, before the lock: the deploy document has just emptied this release's
+# folder. When it's the live release (a re-run of the same commit), a deploy
+# that stops early (lock held, a parameter missing) must not leave the live
+# folder without the drill, demo reset, user export, log check and timers.
+copy_release_extras || fail "couldn't copy the restore drill, demo reset, user export, log check and timers out of bb-app:${SHA:0:12}"
+
 exec 9>"$BB_HOME/.lock"
 flock --wait "$LOCK_WAIT" 9 || fail "a backup or another deploy is still running; try again later"
 
@@ -185,7 +191,6 @@ check_token_format
 
 log "pulling images"
 compose_for "$SHA" pull --quiet
-copy_release_extras || fail "couldn't copy the restore drill, demo reset, user export, log check and timers out of bb-app:${SHA:0:12}"
 
 if docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1; then
   log "pre-deploy backup"

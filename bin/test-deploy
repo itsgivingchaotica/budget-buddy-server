@@ -244,6 +244,8 @@ echo "== 4. Missing parameter"
 write_params "$TOKEN" KINDE_AUDIENCE
 check "deploy stops" 1 "$(deploy "$SHA_A")"
 check "names the parameter" yes "$(grep -q '/bb/prod/KINDE_AUDIENCE is missing' "$WORK/last.log" && echo yes || echo no)"
+extras() { local f n=0; for f in restore-drill demo-reset user-export log-check; do [ -x "$BB_HOME/live/$f" ] && n=$((n + 1)); done; echo "$n/4"; }
+check "the live release keeps its scripts after a stopped re-deploy" 4/4 "$(extras)"
 check "no temporary secret files left after failures" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
 
 echo "== 5. Nightly backup and restore drill (BK1)"
@@ -345,6 +347,7 @@ if [ -n "$REAL_FLOCK" ]; then
   check "deploy gives up while the lock is held" 1 "$(export BB_LOCK_WAIT=2; deploy "$SHA_A")"
   check "says a backup or deploy is running" yes "$(grep -q 'a backup or another deploy is still running' "$WORK/last.log" && echo yes || echo no)"
   kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+  check "the live release keeps its scripts after waiting for the lock" 4/4 "$(extras)"
 fi
 
 echo "== 7. User export and log check (PRIV1)"
