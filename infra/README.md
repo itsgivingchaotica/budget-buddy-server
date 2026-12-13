@@ -470,3 +470,90 @@ sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=
 ```
 
 It prints one date and one token count per day: no users and no text. The global cap is 600,000 a day, unless `/bb/prod/AI_GLOBAL_DAILY_TOKEN_CAP` says otherwise.
+
+## User data: export, delete and the log check (PRIV1)
+
+**What's built:** the privacy note in the app (Welcome's "Privacy Policy" link, and "Your privacy" in the account sheet), and three owner-run tools on the server, used through Session Manager. Each prints counts and names only, never data:
+
+- `/opt/bb/live/user-export <id>`: one user's data as a zip (README, `data.json`, one CSV per table). It's uploaded under `exports/` in the backup bucket, encrypted with the backup key, under a random name. No copy stays on the server. The server can add files there but never read, list or delete them. S3 deletes each export after 1 day, old versions too.
+- `bin/rails "user:delete[<id>]"`: a dry run with counts. With `CONFIRM=<id>` it deletes all of that user's rows in one transaction. It refuses the demo account (that belongs to `demo:reset`).
+- `/opt/bb/live/log-check`: counts the log lines that contain any transaction description, account, goal or bill name, or a person's name or email. It never prints the texts or the lines.
+
+Every step here is yours (D-049). AWS commands run on the Mac from `bb-server/`, after `aws login`, with `export AWS_REGION=us-east-2 AWS_PAGER=""`.
+
+### 1. Before the PRIV1 PR is merged: the stack change
+
+On the Mac, from `bb-server/` on the PRIV1 branch, run these three in order. The first two print nothing you need to act on: the second only stores the change set's name in `CS`.
+
+```bash
+aws cloudformation deploy --stack-name bb-prod --template-file infra/bb-prod.yaml --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --tags Project=bb-prod
+```
+
+```bash
+CS=$(aws cloudformation list-change-sets --stack-name bb-prod --query "Summaries[?Status=='CREATE_COMPLETE'] | [-1].ChangeSetId" --output text)
+```
+
+```bash
+aws cloudformation describe-change-set --change-set-name "$CS" --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output table
+```
+
+**Success:** 2 rows, both `Modify`: `InstanceBackupPolicy` (the server may also add files under `exports/`; its Replacement may be empty or `None`) and `BackupBucket` (the new 1-day rule for `exports/`, Replacement `False`). Anything else, or `True`: stop and paste the table to Claude Code. Then execute it as "Later changes to the stack" says.
+
+### 2. The privacy address
+
+Cloudflare → `siobhan-ebert.dev` → Email → Email Routing → Routing rules: `privacy@siobhan-ebert.dev` → your inbox, the same way as `demo@`.
+
+**Check:** send an email to it from another account. It arrives in your inbox.
+
+### 3. After the merge and deploy: the log check
+
+In a Session Manager session (`aws ssm start-session --target "$INSTANCE"`, with `INSTANCE` set as in the backups section):
+
+```bash
+sudo /opt/bb/live/log-check
+```
+
+**Success:** one line per log source, then `log-check: N texts checked against M log lines from K sources: 0 lines contain one (none shown)`. Paste it to Claude Code: it holds counts and container names only. If a source shows matches, stop and tell Claude Code which source. Don't look at the lines in a chat or an issue.
+
+### 4. When someone asks for their data
+
+Only answer a request that comes from the email address Kinde Production has for that person.
+
+1. Find their user id (prints only a number):
+   ```bash
+   sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails runner 'puts User.find_by_email_ci(ARGV[0])&.id || "no user"' 'THEIR_EMAIL'
+   ```
+2. Export it:
+   ```bash
+   sudo /opt/bb/live/user-export N
+   ```
+   **Success:** `Export for user #N: … rows in … tables`, then `user-export: uploaded exports/<name>.zip (… bytes) …`. Copy the `exports/…zip` name.
+3. On the Mac, make a link that lasts 4 hours (14,400 seconds). ⚠️ **The link is a key to their data:** anyone holding it can download the file until it expires. Paste it only into your email to them, never into a chat, an issue or a note.
+   ```bash
+   BUCKET=$(aws cloudformation describe-stacks --stack-name bb-prod --query "Stacks[0].Outputs[?OutputKey=='BackupBucketName'].OutputValue" --output text)
+   aws s3 presign "s3://$BUCKET/exports/PASTE_THE_NAME.zip" --expires-in 14400
+   ```
+   A link can't outlive your `aws login` session: if your session ends sooner, so does the link. Make it just before sending.
+4. Email the link to their address. Tell them it works for 4 hours, and that the file is deleted after a day. Don't open it yourself: the file must not land on the Mac.
+
+### 5. When someone asks to be deleted
+
+1. Find their user id as in step 4.1.
+2. Dry run (counts only):
+   ```bash
+   sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails "user:delete[N]"
+   ```
+3. If the counts look right, delete:
+   ```bash
+   sudo docker exec -e CONFIRM=N "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails "user:delete[N]"
+   ```
+   **Success:** `Deleted user #N: … rows in one transaction; none left. …`
+4. Kinde Production → Users → that person → **Delete user**. Without this they could sign in again and start an empty account.
+5. Tell them it's done, and that backups keep their data until they expire, for up to 37 days.
+
+### 6. First proof, with the demo account (synthetic data only)
+
+- Step 4.2 with `N` = the demo account's id: an export is uploaded. Skip steps 4.3–4.4.
+- Step 5.2 with the demo account's id: a dry run with counts. Then step 5.3 with it: refused with `user #N is the demo account; use demo:reset`, and nothing deleted.
+
+Paste the output lines to Claude Code (counts and the object name only).

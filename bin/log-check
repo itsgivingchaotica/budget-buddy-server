@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# PRIV1 (privacy basics): check that the logs carry no transaction or personal
+# text, printing counts only. Run on the server through Session Manager:
+#
+#   sudo /opt/bb/live/log-check
+#
+# Reads, into a private temporary folder that's removed afterwards:
+#   - the texts that must never be logged: transaction descriptions, account,
+#     goal and bill names, people's names and emails (6 characters or more;
+#     shorter ones would match ordinary log words);
+#   - every log line of this project's containers, and of the bb-* systemd units.
+# Then counts the log lines that contain any of those texts (ignoring case).
+# Neither the texts nor the matching lines are ever printed.
+# Exit 0 when no line matches, 1 when some do.
+set -euo pipefail
+
+PROJECT="${BB_PROJECT:-bb}"
+db="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=db)"
+[[ -n "$db" ]] || { echo "log-check: the database container isn't running" >&2; exit 1; }
+
+work="$(mktemp -d)"
+chmod 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+docker exec -i "$db" psql -XAtq -v ON_ERROR_STOP=1 -U bb_server -d bb_server_production >"$work/texts" 2>/dev/null <<'SQL' ||
+SELECT DISTINCT x FROM (
+  SELECT description FROM transactions UNION ALL SELECT normalized_description FROM transactions
+  UNION ALL SELECT name FROM accounts UNION ALL SELECT name FROM goals UNION ALL SELECT name FROM obligations
+  UNION ALL SELECT email FROM users UNION ALL SELECT first_name FROM users UNION ALL SELECT last_name FROM users
+) s(x) WHERE length(x) >= 6;
+SQL
+  { echo "log-check: couldn't read the texts to look for (details not shown)" >&2; exit 1; }
+
+total_lines=0; total_hits=0; sources=0
+count() { # count NAME FILE: one line of counts for one log source
+  local lines hits
+  lines="$(wc -l <"$2" | tr -d ' ')"
+  hits="$(grep -ciFf "$work/texts" "$2" || true)"
+  [[ -s "$work/texts" ]] || hits=0
+  echo "  $1: $lines lines, $hits with personal or transaction text"
+  total_lines=$((total_lines + lines)); total_hits=$((total_hits + hits)); sources=$((sources + 1))
+}
+for c in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"); do
+  name="$(docker inspect -f '{{.Name}}' "$c")"
+  docker logs "$c" >"$work/log" 2>&1 || true
+  count "${name#/}" "$work/log"
+done
+if command -v journalctl >/dev/null; then
+  journalctl -q --no-pager -u 'bb-*' >"$work/log" 2>/dev/null || : >"$work/log"
+  count "bb-* units" "$work/log"
+fi
+
+echo "log-check: $(wc -l <"$work/texts" | tr -d ' ') texts checked against $total_lines log lines from $sources sources: $total_hits lines contain one (none shown)"
+[[ "$total_hits" -eq 0 ]]

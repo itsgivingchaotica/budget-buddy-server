@@ -244,6 +244,8 @@ echo "== 4. Missing parameter"
 write_params "$TOKEN" KINDE_AUDIENCE
 check "deploy stops" 1 "$(deploy "$SHA_A")"
 check "names the parameter" yes "$(grep -q '/bb/prod/KINDE_AUDIENCE is missing' "$WORK/last.log" && echo yes || echo no)"
+extras() { local f n=0; for f in restore-drill demo-reset user-export log-check; do [ -x "$BB_HOME/live/$f" ] && n=$((n + 1)); done; echo "$n/4"; }
+check "the live release keeps its scripts after a stopped re-deploy" 4/4 "$(extras)"
 check "no temporary secret files left after failures" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
 
 echo "== 5. Nightly backup and restore drill (BK1)"
@@ -345,7 +347,42 @@ if [ -n "$REAL_FLOCK" ]; then
   check "deploy gives up while the lock is held" 1 "$(export BB_LOCK_WAIT=2; deploy "$SHA_A")"
   check "says a backup or deploy is running" yes "$(grep -q 'a backup or another deploy is still running' "$WORK/last.log" && echo yes || echo no)"
   kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+  check "the live release keeps its scripts after waiting for the lock" 4/4 "$(extras)"
 fi
+
+echo "== 7. User export and log check (PRIV1)"
+check "user export copied out of the image" yes "$([ -x "$BB_HOME/live/user-export" ] && echo yes || echo no)"
+check "log check copied out of the image" yes "$([ -x "$BB_HOME/live/log-check" ] && echo yes || echo no)"
+# A synthetic user with an account and a transaction whose text is unique.
+PRIV="privtext$(rand 12)"
+in_db "insert into users (email, first_name, created_at, updated_at) values ('$PRIV@example.test', 'Export', now(), now())" >/dev/null
+uid="$(in_db "select id from users where email = '$PRIV@example.test'")"
+in_db "insert into accounts (user_id, name, kind, purpose, created_at, updated_at) values ($uid, 'Account $PRIV', 'checking', 'spending', now(), now())" >/dev/null
+aid="$(in_db "select id from accounts where user_id = $uid")"
+in_db "insert into transactions (account_id, posted_on, amount, description, normalized_description, base_key, created_at, updated_at) values ($aid, current_date, -12.34, 'MERCHANT $PRIV', 'MERCHANT $PRIV', encode(sha256('$PRIV'::bytea), 'hex'), now(), now())" >/dev/null
+touch "$WORK/before-export"
+export_status=0; "$BB_HOME/live/user-export" "$uid" >"$WORK/last.log" 2>&1 || export_status=$?
+cat "$WORK/last.log" >>"$OUT"
+check "user export succeeds" 0 "$export_status"
+zip="$(find "$STUB/s3/exports" -name '*.zip' 2>/dev/null | head -1)"
+check "one export uploaded under exports/" 1 "$(find "$STUB/s3/exports" -name '*.zip' 2>/dev/null | wc -l | tr -d ' ')"
+check "it holds that user's transaction" 1 "$(unzip -p "$zip" csv/transactions.csv | grep -c "MERCHANT $PRIV")"
+check "and only that user" 2 "$(unzip -p "$zip" csv/users.csv | wc -l | tr -d ' ')"
+check "its name is random, without the user id" yes "$(grep -qE '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.zip$' <<<"$(basename "$zip")" && echo yes || echo no)"
+check "no copy left in the container" 0 "$(docker exec "$(cid web)" sh -c 'ls tmp/exports 2>/dev/null | wc -l' | tr -d ' ')"
+check "no copy left on the host" 0 "$(find "${TMPDIR:-/tmp}" -name export.zip -newer "$WORK/before-export" 2>/dev/null | wc -l | tr -d ' ')"
+check "output: counts and the object name, never the data" absent "$(grep -qF "$PRIV" "$WORK/last.log" && echo found || echo absent)"
+check "a bad user id is refused" 2 "$("$BB_HOME/live/user-export" '1;ls' >/dev/null 2>&1; echo $?)"
+
+lc_status=0; "$BB_HOME/live/log-check" >"$WORK/last.log" 2>&1 || lc_status=$?
+cat "$WORK/last.log" >>"$OUT"
+check "log check passes on these logs" 0 "$lc_status"
+docker exec "$(cid web)" sh -c "echo 'planted MERCHANT $PRIV line' >/proc/1/fd/1"
+lc_status=0; "$BB_HOME/live/log-check" >"$WORK/last.log" 2>&1 || lc_status=$?
+cat "$WORK/last.log" >>"$OUT"
+check "log check finds a planted line" 1 "$lc_status"
+check "says 1 line, without showing it" yes "$(grep -q ': 1 lines contain one (none shown)' "$WORK/last.log" && echo yes || echo no)"
+check "the text itself is never printed" absent "$(grep -qF "$PRIV" "$WORK/last.log" && echo found || echo absent)"
 
 echo "== No secret in any output or log"
 for c in $(docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT"); do docker logs "$c" >>"$OUT" 2>&1 || true; done
