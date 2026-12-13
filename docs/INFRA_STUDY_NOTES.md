@@ -1,6 +1,6 @@
 # Budget Buddy — Infrastructure study notes
 
-**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-12 (DS1)
+**Status:** Living document (D-049: each DK/INF/DEP/BK PR adds a section) · **Last updated:** 2026-12-13 (DS1 commands the owner ran)
 
 These notes are for the owner, who runs every Docker and AWS step and needs to explain them in interviews. Each section covers the concept in plain words, how Budget Buddy uses it, the trade-off chosen and its alternative, the commands the owner ran, and 5 interview questions with short model answers.
 
@@ -473,7 +473,21 @@ All on 2026-12-12, in the Kinde dashboard and on the Mac.
 
 ### Commands the owner ran
 
-_Filled in after the owner's checklist (`infra/README.md`, DS1)._
+Owner's run (2026-12-12 to 13), in the order of `infra/README.md` DS1. Kinde Production steps used the browser; production steps ran through Session Manager. No IDs or secrets are recorded here.
+
+- **Kinde Production:** a registration request (`start_page=registration`, with a `state` of 8+ characters, which Kinde requires) landed on "The specified organization is not accepting registrations". Password selected (it replaces Email code; a user without a password still got a code). The demo user verified its address with a code through Email Routing, replaced its temporary password, and a second sign-in showed the password screen.
+- **Production server:** `demo:provision` made the demo account user #1 (the first row in the production database); `DEMO_USER_ID` stored; a re-run of Deploy wrote 10 values to the env file and installed both timers. The reset by hand imported 1,076 synthetic transactions with 16,473 AI tokens (4 categorize calls). The first unattended run, at 09:00 UTC on 2026-12-13, deleted 1,147 rows and imported 1,075 transactions.
+
+```bash
+aws ssm start-session --target "$INSTANCE"                         # a shell on the server, no SSH
+sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=web)" ./bin/rails "demo:provision[kp_…]"   # "The demo account is user #1"
+aws ssm put-parameter --name /bb/prod/DEMO_USER_ID --type SecureString --value "1"   # {"Version": 1}; then re-run Deploy
+sudo flock --wait 1800 /opt/bb/.lock /opt/bb/live/demo-reset        # "Demo account #1: deleted 1 rows, imported 1076 transactions"
+sudo systemctl list-timers bb-demo-reset.timer bb-backup.timer --no-pager   # both timers, with their next run
+sudo journalctl -u bb-demo-reset --since yesterday --no-pager | tail -3     # the 4:00 AM run, then "Finished bb-demo-reset.service"
+```
+
+Lessons: a run by hand isn't in the unit's journal (only timer runs are); a narrow Terminal window cuts `list-timers` columns; Kinde's authorize page refuses a missing or short `state`.
 
 ### Interview questions (with short model answers)
 

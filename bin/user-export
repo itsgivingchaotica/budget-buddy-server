@@ -48,4 +48,4 @@ used_key="$(aws s3api put-object --bucket "$BB_BACKUP_BUCKET" --key "$key" --bod
 [[ "$used_key" == "$BB_BACKUP_KEY_ARN" ]] || { echo "user-export: $key stored without the backup key" >&2; exit 1; }
 
 echo "user-export: uploaded $key ($(wc -c <"$work/export.zip" | tr -d ' ') bytes), encrypted with the backup key; S3 deletes it after 1 day"
-echo "user-export: no copy left on the server. Next, on the Mac: infra/README.md, \"Export or delete one user's data\""
+echo "user-export: no copy left on the server. Next, on the Mac: infra/README.md, \"User data: export, delete and the log check (PRIV1)\", step 4.3"
