@@ -533,7 +533,19 @@ Lessons: a run by hand isn't in the unit's journal (only timer runs are); a narr
 
 ### Commands the owner ran
 
-To be filled in after the owner's run (no values recorded here).
+Owner's run (2026-12-13 to 14), from `bb-client` on the IOS1 branch. No values are recorded here (none are secret, but the repo keeps only names).
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest env:set production --visibility plaintext --name EXPO_PUBLIC_API_BASE_URL --value "https://<CloudFront address>/api/v1"   # and 5 more names
+npx eas-cli@latest env:list production                                  # exactly the 6 EXPO_PUBLIC_ names
+npx eas-cli@latest build --platform ios --profile production            # y to a new distribution certificate and provisioning profile
+npx eas-cli@latest submit --platform ios --profile production --latest  # build 1.0.0 (2) to App Store Connect
+```
+
+Then in App Store Connect: Test Information (description, feedback email, contact, demo sign-in, review notes, privacy policy URL), an internal group with the owner only, external groups "Testers" and "Reviewers", Submit for Review (2026-12-13, about 8:20 PM).
+
+Lessons: in `env:set` only the text after `--value` changes (the name stays as written); a temporary Kinde password must be made permanent by signing in once before Apple gets it; Apple's ITMS-90725 email is a warning about next year's minimum Xcode, not a failed upload.
 
 ### Interview questions (with short model answers)
 
