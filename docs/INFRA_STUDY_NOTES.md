@@ -505,3 +505,61 @@ Lessons: a run by hand isn't in the unit's journal (only timer runs are); a narr
 
 5. **Your API sits behind CloudFront. Which host names should Rails accept?**
    Only what actually arrives. We don't forward the viewer's Host, so CloudFront sends the origin's name, and that's the only name allowed. Anything else gets 403, which blocks DNS rebinding and Host header tricks.
+
+## IOS1 — iPhone production build (native#63)
+
+### The concept in plain words
+
+- **Signing** proves to the iPhone that a build came from your Apple Developer account and hasn't been changed. It takes two pieces: a **distribution certificate** (who signed it) and a **provisioning profile** (which app, which account, allowed to go to TestFlight and the App Store).
+- **A bundle ID** is the app's permanent name to Apple (`dev.siobhan-ebert.budgetbuddy`). Two bundle IDs are two different apps on the phone, so the production and development builds can sit side by side.
+- **A cloud build service** (EAS Build) runs the native build on a rented Mac from a clean copy of the repo, with the signing pieces it keeps for you. The result doesn't depend on what's lying around on your own Mac.
+- **Build-time configuration:** an Expo app's `EXPO_PUBLIC_*` values are copied into the app when it's built. They aren't secrets (anyone can read them from the app); they just decide which server and which sign-in environment that build talks to.
+- **TestFlight** is Apple's beta channel. Internal testers (people on your App Store Connect team) get a build without review; external testers (anyone, by email or link) get it after Apple's beta review of the first build of each version. A build stays testable for 90 days.
+- **Export compliance:** US export rules cover encryption. An app that only uses standard HTTPS is exempt, and saying so in Info.plist (`ITSAppUsesNonExemptEncryption = NO`) answers Apple's question for every build.
+
+### How Budget Buddy uses it
+
+- `eas.json`'s `production` profile sets `APP_VARIANT=production`; `app.config.ts` turns that into the production bundle ID. Every other build, including the Xcode development build, keeps `app.budgetbuddy.mvp.dev`.
+- The profile reads the app values from the Expo project's **production** environment (set by the owner with `eas env:create`). The repo holds only their names, at the end of `.env.example`, and a test fails if the code reads a name that isn't listed or if a value appears in `eas.json`.
+- `.env` is gitignored, so EAS never uploads it: the development values (the LAN IP, Kinde Development) can't reach a production build.
+- EAS keeps the build number and adds one per build (`appVersionSource: remote`, `autoIncrement`), because App Store Connect refuses a reused build number.
+- `eas submit` uploads to the App Store Connect record (Apple ID 6846069817). Testers: the owner internal; external groups "Testers" and "Reviewers" (D-053).
+
+### The trade-off and its alternative
+
+- **A local Xcode archive (rejected):** free and unlimited with no third party, but manual, and easy to build with the development `.env` by mistake. The free EAS plan (15 iOS builds a month, low-priority queue of up to 90+ minutes, 45-minute limit) is plenty for 1–3 testers.
+- **Values in `eas.json` (rejected):** simpler, but puts production addresses in a public repo, against KINDE-ENV's rule. The cost of the chosen way: the values live in Expo's dashboard, so the repo alone can't show them; the names list makes up for that.
+- **Testers all internal (rejected):** no review wait, but each tester would join the App Store Connect team. External groups need Apple's review once per version, which reviewers need anyway.
+
+### Commands the owner ran
+
+Owner's run (2026-12-13 to 14), from `bb-client` on the IOS1 branch. No values are recorded here (none are secret, but the repo keeps only names).
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest env:set production --visibility plaintext --name EXPO_PUBLIC_API_BASE_URL --value "https://<CloudFront address>/api/v1"   # and 5 more names
+npx eas-cli@latest env:list production                                  # exactly the 6 EXPO_PUBLIC_ names
+npx eas-cli@latest build --platform ios --profile production            # y to a new distribution certificate and provisioning profile
+npx eas-cli@latest submit --platform ios --profile production --latest  # build 1.0.0 (2) to App Store Connect
+```
+
+Then in App Store Connect: Test Information (description, feedback email, contact, demo sign-in, review notes, privacy policy URL), an internal group with the owner only, external groups "Testers" and "Reviewers", Submit for Review (2026-12-13, about 8:20 PM).
+
+Lessons: in `env:set` only the text after `--value` changes (the name stays as written); a temporary Kinde password must be made permanent by signing in once before Apple gets it; Apple's ITMS-90725 email is a warning about next year's minimum Xcode, not a failed upload.
+
+### Interview questions (with short model answers)
+
+1. **What do a distribution certificate and a provisioning profile each do?**
+   The certificate says who signed the build; the profile ties the app's bundle ID and that certificate to a purpose (App Store/TestFlight distribution). The phone checks both before it runs the app.
+
+2. **Your app's API address is in a public build. Is that a security problem?**
+   No: anything bundled into an app can be read by its users, so it must never be a secret. Security comes from the server (token checks, ownership). We still keep production values out of the public repo so a reader can't confuse or reuse them.
+
+3. **How do you make sure a production build can't use development settings?**
+   The production values come only from EAS's production environment, the build runs from a clean checkout where `.env` (gitignored) doesn't exist, and a different bundle ID makes it a separate app. A test checks that the build profile names the production environment.
+
+4. **Why does App Store Connect reject an upload, even though nothing in the code changed?**
+   Most often a reused build number: each upload of a version needs a higher one. We let EAS keep and increment it remotely.
+
+5. **Internal or external TestFlight testers for a reviewer outside your team?**
+   External: they need no access to your Apple account, invited by email or link. The trade-off is Apple's beta review of the first build of each version.
