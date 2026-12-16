@@ -6,6 +6,15 @@
 #   backup daily               # nightly systemd timer (BK1)
 #   backup manifest-sql        # prints the manifest query (used by restore-drill)
 #
+# OPS1 (go-live check and docs): the missed-backup alert. When a nightly
+# backup ends, it pings a Healthchecks.io check: the plain URL on success,
+# URL/fail on failure. A night with no ping, or a /fail, emails the owner.
+# The ping is a bare GET: no body, no data. The URL comes from
+# /bb/prod/BACKUP_HEARTBEAT_URL (in prod.env, optional). It is a secret
+# (anyone holding it could report a backup that never ran), so it reaches
+# curl on stdin, never on the command line, and is never printed. Only
+# https://hc-ping.com/ URLs are used. Pre-deploy backups don't ping.
+#
 # One Postgres snapshot is used for both the dump and its manifest (D-046,
 # amended 2026-12-10): a psql session opens a read-only transaction, exports
 # its snapshot, runs pg_dump --snapshot inside the db container, then lists
@@ -56,6 +65,30 @@ if [[ "$KIND" == manifest-sql ]]; then manifest_sql; manifest_query; exit 0; fi
 
 BB_HOME="${BB_HOME:-/opt/bb}"
 PROJECT="${BB_PROJECT:-bb}"
+
+heartbeat() { # heartbeat EXIT_STATUS: never fails, never prints the URL
+  local url suffix=""
+  url="$(sed -n "s|^BACKUP_HEARTBEAT_URL='\(https://hc-ping\.com/[A-Za-z0-9_/-]*\)'\$|\1|p" "$BB_HOME/prod.env" 2>/dev/null || true)"
+  if [[ -z "$url" ]]; then echo "backup: no heartbeat configured (BACKUP_HEARTBEAT_URL)" >&2; return 0; fi
+  [[ "$1" == 0 ]] || suffix="/fail"
+  if printf 'url = "%s%s"\n' "${url%/}" "$suffix" | curl -fsS --max-time 10 --retry 3 -o /dev/null -K - >/dev/null 2>&1; then
+    echo "backup: ${suffix:+failure }heartbeat sent"
+  else
+    echo "backup: heartbeat not sent (the backup itself is unaffected)" >&2
+  fi
+}
+# Success is recorded explicitly at the very end: the exit status seen inside
+# an EXIT trap isn't reliable (bash 3.2 reports 0 after a failed ${VAR:?}).
+BACKUP_DONE=no
+on_exit() {
+  local status=$?
+  [[ "$BACKUP_DONE" == yes ]] || { [[ "$status" != 0 ]] || status=1; }
+  if declare -F cleanup >/dev/null; then cleanup; fi
+  if [[ "$KIND" == daily ]]; then heartbeat "$status"; fi
+  exit "$status"
+}
+trap on_exit EXIT
+
 # shellcheck source=/dev/null
 source "$BB_HOME/infra.env"
 : "${BB_BACKUP_BUCKET:?}" "${BB_BACKUP_KEY_ARN:?}"
@@ -72,7 +105,6 @@ cleanup() {
   rm -f "$dump" "$manifest" "$manifest.rows"
   docker exec "$db" rm -f "$inner.dump" "$inner.ok" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
 
 # One session: snapshot -> pg_dump on that snapshot -> manifest on that snapshot.
 {
@@ -120,4 +152,5 @@ cp "$manifest" "$BB_HOME/backups/manifests/$name.manifest.tsv"
 find "$BB_HOME/backups/manifests" -name '*.manifest.tsv' -mtime +35 -delete
 
 tables="$(wc -l <"$manifest.rows" | tr -d ' ')"
+BACKUP_DONE=yes
 echo "backup: uploaded $name.dump ($(wc -c <"$dump" | tr -d ' ') bytes) and its manifest ($tables tables), encrypted with the backup key"

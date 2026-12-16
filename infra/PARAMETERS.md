@@ -1,6 +1,6 @@
 # Budget Buddy — production parameters (`/bb/prod/*`)
 
-**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-12 (DS1)
+**Status:** Living document (INF1, infrastructure as code, #82) · **Last updated:** 2026-12-15 (OPS1)
 
 Every value the production server reads from SSM Parameter Store (D-045, secrets in Parameter Store). CloudFormation can't create `SecureString` parameters, so `infra/bb-prod.yaml` creates none: the owner puts each one by hand with the commands below (D-049, the owner runs AWS). The deploy script (DEP1) copies every `/bb/prod/*` value into a root-only env file (mode 600) that Compose reads. The name after `/bb/prod/` is the environment variable's name.
 
@@ -28,6 +28,12 @@ Every value the production server reads from SSM Parameter Store (D-045, secrets
 | `DEMO_USER_ID` | DS1 (demo and cost safety): the demo account's user id, printed by `demo:provision` (`infra/README.md`, DS1 step 5). Without it, the nightly demo reset refuses to run | none |
 | `AI_GLOBAL_DAILY_TOKEN_CAP` | DS1: tokens per day for all users together | 600,000 |
 | `AI_DAILY_TOKEN_CAP` | Tokens per user per day | 200,000 |
+
+**Read by the server's own scripts, not the app** (in the env file, never passed to a container):
+
+| Name | What it holds | Without it |
+|---|---|---|
+| `BACKUP_HEARTBEAT_URL` | OPS1 (go-live check and docs): the Healthchecks.io ping URL (`https://hc-ping.com/…`) for the missed-backup alert. `bin/backup daily` pings it when the nightly backup succeeds, and `…/fail` when it fails. A secret: anyone holding it could report a backup that never ran. Only `https://hc-ping.com/` URLs are used | the backup runs and says "no heartbeat configured"; no alert |
 
 **Not passed to the container today**, so setting them changes nothing until `compose.production.yaml` lists them: `ANTHROPIC_CATEGORIZATION_MODEL`, `ANTHROPIC_ASSISTANT_MODEL`, `API_REQUESTS_PER_IP_PER_5MIN`, `RAILS_LOG_LEVEL` (found in DS1).
 
@@ -91,6 +97,12 @@ read -rs 'V?Cloudflare DNS token: '; print; aws ssm put-parameter --name /bb/pro
 
 ```bash
 read -rs 'V?Production Kinde issuer URL (https://…kinde.com): '; print; aws ssm put-parameter --name /bb/prod/KINDE_ISSUER_URL --type SecureString --value "$V"; unset V
+```
+
+Optional, for the missed-backup alert (OPS1; Healthchecks.io → the check → its ping URL). The next deploy copies it into the env file:
+
+```bash
+read -rs 'V?Healthchecks ping URL (https://hc-ping.com/…): '; print; aws ssm put-parameter --name /bb/prod/BACKUP_HEARTBEAT_URL --type SecureString --value "$V"; unset V
 ```
 
 ```bash

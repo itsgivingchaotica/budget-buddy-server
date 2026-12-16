@@ -16,6 +16,8 @@
 #   5. BK1: the nightly backup (dump + manifest from one snapshot) and the
 #      restore drill: pass, corrupted dump, data that doesn't match, missing
 #      manifest, expired link, another bucket; never prints row data; cleans up
+#      OPS1: the nightly backup pings its heartbeat check (/fail on failure);
+#      pre-deploy backups and non-Healthchecks URLs never ping
 #   6. BK1: a deploy waits for a running backup (Linux only: needs flock)
 #   and throughout: no secret value in any output or container log.
 #
@@ -67,6 +69,7 @@ trap cleanup EXIT
 rand() { openssl rand -hex "$(($1 / 2))"; } # hex: well formed for every value here
 DB_PASSWORD="$(rand 32)"; SECRET_KEY="$(rand 64)"; VERIFY="$(rand 64)"
 TOKEN="$(rand 40)"; ANTHROPIC="sk-ant-test-$(rand 24)"
+HEARTBEAT="https://hc-ping.com/$(rand 32)" # never called: a fake curl records it
 write_params() { # write_params TOKEN [SKIP_NAME]
   {
     printf '/bb/prod/BB_SERVER_DATABASE_PASSWORD\t%s\n' "$DB_PASSWORD"
@@ -78,6 +81,7 @@ write_params() { # write_params TOKEN [SKIP_NAME]
     printf '/bb/prod/KINDE_ISSUER_URL\t%s\n' "https://deploytest.kinde.test"
     printf '/bb/prod/KINDE_AUDIENCE\t%s\n' "https://api.deploytest.test"
     printf '/bb/prod/ANTHROPIC_API_KEY\t%s\n' "$ANTHROPIC"
+    printf '/bb/prod/BACKUP_HEARTBEAT_URL\t%s\n' "$HEARTBEAT"
     printf '/bb/prod/HTTP_BIND\t%s\n' "127.0.0.1:$HTTP_PORT"
     printf '/bb/prod/HTTPS_BIND\t%s\n' "127.0.0.1:$((HTTP_PORT + 1))"
   } | grep -v "^/bb/prod/${2:-NONE}"$'\t' >"$STUB/params.tsv"
@@ -244,8 +248,8 @@ echo "== 4. Missing parameter"
 write_params "$TOKEN" KINDE_AUDIENCE
 check "deploy stops" 1 "$(deploy "$SHA_A")"
 check "names the parameter" yes "$(grep -q '/bb/prod/KINDE_AUDIENCE is missing' "$WORK/last.log" && echo yes || echo no)"
-extras() { local f n=0; for f in restore-drill demo-reset user-export log-check; do [ -x "$BB_HOME/live/$f" ] && n=$((n + 1)); done; echo "$n/4"; }
-check "the live release keeps its scripts after a stopped re-deploy" 4/4 "$(extras)"
+extras() { local f n=0; for f in restore-drill restore demo-reset user-export log-check; do [ -x "$BB_HOME/live/$f" ] && n=$((n + 1)); done; echo "$n/5"; }
+check "the live release keeps its scripts after a stopped re-deploy" 5/5 "$(extras)"
 check "no temporary secret files left after failures" 0 "$(find "$BB_HOME" -maxdepth 1 -name '.*.*' -type f | wc -l | tr -d ' ')"
 
 echo "== 5. Nightly backup and restore drill (BK1)"
@@ -270,8 +274,20 @@ docker exec -i "$(cid db)" sh -c 'cat >/usr/local/bin/pg_dump && chmod +x /usr/l
 psql -qX -U bb_server -d bb_server_production -c "insert into users (email, created_at, updated_at) values ('during-backup@example.test', now(), now())"
 exec /usr/lib/postgresql/17/bin/pg_dump "$@"
 PGDUMP
-"$BB_HOME/live/backup" daily >"$WORK/last.log" 2>&1 || true
-cat "$WORK/last.log" >>"$OUT"
+# OPS1: a fake curl records the heartbeat ping (the URL arrives on stdin).
+HB_STUB="$WORK/hb-stub"; mkdir -p "$HB_STUB"
+cat >"$HB_STUB/curl" <<'CURL'
+#!/bin/bash
+sed -n 's/^url = "\(.*\)"$/\1/p' >>"$STUB/heartbeat.log"
+CURL
+chmod +x "$HB_STUB/curl"; : >"$STUB/heartbeat.log"
+nightly() { # nightly [daily|predeploy]: exit status; output in last.log and OUT
+  local status=0
+  PATH="$HB_STUB:$PATH" "$BB_HOME/live/backup" "${1:-daily}" >"$WORK/last.log" 2>&1 || status=$?
+  cat "$WORK/last.log" >>"$OUT"
+  echo "$status"
+}
+check "nightly backup succeeds" 0 "$(nightly)"
 docker exec "$(cid db)" rm /usr/local/bin/pg_dump
 check "a user was added during the backup" 2 "$(in_db 'select count(*) from users')"
 daily="$(find "$STUB/s3/daily" -name '*.dump' 2>/dev/null | head -1)"
@@ -339,6 +355,68 @@ check "no container or download left after failures" 0/0 "$(leftovers)"
 check "drill still passes afterwards" 0 "$(drill "$GOOD_LINK")"
 check "the sentinel row never appears in any output" absent "$(grep -qF -- "$SENTINEL" "$OUT" && echo found || echo absent)"
 
+echo "== 5b. Missed-backup alert (OPS1)"
+pings() { wc -l <"$STUB/heartbeat.log" | tr -d ' '; }
+last_ping() { tail -1 "$STUB/heartbeat.log"; }
+check "the nightly backup pinged its check once" 1 "$(pings)"
+check "with the plain URL (success)" yes "$([ "$(last_ping)" == "$HEARTBEAT" ] && echo yes || echo no)"
+check "and said so" yes "$(grep -qx 'backup: heartbeat sent' "$OUT" && echo yes || echo no)"
+check "a failed nightly backup exits 1" 1 "$(BB_PROJECT=bbnodbhere nightly)"
+check "and pings URL/fail" yes "$([ "$(last_ping)" == "$HEARTBEAT/fail" ] && echo yes || echo no)"
+check "a failed pre-deploy backup doesn't ping (exit/pings)" "1/2" "$(BB_PROJECT=bbnodbhere nightly predeploy)/$(pings)"
+cp "$BB_HOME/prod.env" "$WORK/prod.env.keep"
+sed -i.bak "s|^BACKUP_HEARTBEAT_URL=.*|BACKUP_HEARTBEAT_URL='https://example.test/ping'|" "$BB_HOME/prod.env"
+BB_PROJECT=bbnodbhere nightly >/dev/null
+check "a URL that isn't hc-ping.com is never called" 2 "$(pings)"
+check "says no heartbeat is configured" yes "$(said "no heartbeat configured")"
+cp "$WORK/prod.env.keep" "$BB_HOME/prod.env"; rm -f "$BB_HOME/prod.env.bak"
+
+echo "== 5c. Real restore (OPS1)"
+# The links point into the fake bucket; the drill's fake curl serves them.
+mlink() { link "$1" "${2:-bb-test-backups}" | sed 's/\.dump?/.manifest.tsv?/'; }
+date_of() { sed -n 's|^[a-z]*/\([0-9-]\{10\}\)T.*|\1|p' <<<"$1"; }
+restore() { # restore DUMP_LINK MANIFEST_LINK TYPED_DATE: exit status; output in last.log and OUT
+  local status=0
+  printf '%s\n%s\n%s\n' "$1" "$2" "$3" | PATH="$DRILL_STUB:$PATH" "$BB_HOME/live/restore" >"$WORK/last.log" 2>&1 || status=$?
+  cat "$WORK/last.log" >>"$OUT"
+  echo "$status"
+}
+web_up() { docker exec "$(cid web)" curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:3000/up >/dev/null 2>&1 && echo up || echo down; }
+safety() { find "$STUB/s3/predeploy" -name '*Z.dump' | wc -l | tr -d ' '; } # no label: the restore's own
+AFTER="after-backup-$(rand 16)"
+in_db "insert into users (email, first_name, created_at, updated_at) values ('$AFTER@example.test', '$AFTER', now(), now())" >/dev/null
+users_now="$(in_db 'select count(*) from users')"
+DAY="$(date_of "$name")"
+
+check "wrong date typed: refused" 1 "$(restore "$(link "$name")" "$(mlink "$name")" 1999-01-01)"
+check "says nothing was changed" yes "$(said "the date doesn't match; nothing was changed")"
+other="$(find "$STUB/s3/predeploy" -name '*.dump' | head -1)"; other="${other#"$STUB/s3/"}"; other="${other%.dump}"
+check "links for two different backups: refused" 1 "$(restore "$(link "$name")" "$(mlink "$other")" "$DAY")"
+check "another bucket's manifest: refused" 1 "$(restore "$(link "$name")" "$(mlink "$name" someone-elses-bucket)" "$DAY")"
+check "after refusals: app up, data and safety backups unchanged" "up/$users_now/0" "$(web_up)/$(in_db 'select count(*) from users')/$(safety)"
+
+cp "$STUB/s3/$name.manifest.tsv" "$WORK/s3manifest.keep"
+awk -F'\t' 'BEGIN { OFS = FS } $1 == "users" { $2 = $2 + 1 } { print }' "$WORK/s3manifest.keep" >"$STUB/s3/$name.manifest.tsv"
+check "restored copy that doesn't match the manifest: fails" 1 "$(restore "$(link "$name")" "$(mlink "$name")" "$DAY")"
+check "names the table" yes "$(said "differs from the manifest in: users")"
+check "leaves the app stopped and says what to do" yes/yes "$(said "the app is STOPPED")/$(said "sudo docker start")"
+check "app really stopped" down "$(web_up)"
+check "production unchanged (users)" "$users_now" "$(in_db 'select count(*) from users')"
+check "a safety backup was taken first" 1 "$(safety)"
+cp "$WORK/s3manifest.keep" "$STUB/s3/$name.manifest.tsv"
+docker start "$(docker ps -aq --filter "label=com.docker.compose.project=$BB_PROJECT" --filter label=com.docker.compose.service=web)" >/dev/null # stopped: cid lists running ones only
+for _ in $(seq 1 30); do [ "$(web_up)" = up ] && break; sleep 2; done
+
+check "restore passes" 0 "$(restore "$(link "$name")" "$(mlink "$name")" "$DAY")"
+check "says PASS and keeps the old database" yes/yes "$(said "PASS: $name.dump is now production's database")/$(said "kept on this server as bb_server_before_")"
+check "app up after the restore" up "$(web_up)"
+check "the row added after the backup is gone" 0 "$(in_db "select count(*) from users where email = '$AFTER@example.test'")"
+check "the backup's rows are back (sentinel)" 1 "$(in_db "select count(*) from users where email = '$SENTINEL@example.test'")"
+check "the old database is still on the server" 1 "$(in_db "select count(*) from pg_database where datname like 'bb_server_before_%'" | tr -d ' ')"
+check "a second safety backup was taken" 2 "$(safety)"
+check "no restore copy or download left" 0/0 "$(in_db "select count(*) from pg_database where datname = 'bb_server_restore'")/$(find "$BB_HOME/backups" -maxdepth 1 -name 'restore.*' | wc -l | tr -d ' ')"
+check "no row text in the restore's output" absent "$(grep -qF -- "$AFTER" "$OUT" && echo found || echo absent)"
+
 if [ -n "$REAL_FLOCK" ]; then
   echo "== 6. A deploy waits for a running backup"
   "$REAL_FLOCK" "$BB_HOME/.lock" sleep 20 &
@@ -347,7 +425,7 @@ if [ -n "$REAL_FLOCK" ]; then
   check "deploy gives up while the lock is held" 1 "$(export BB_LOCK_WAIT=2; deploy "$SHA_A")"
   check "says a backup or deploy is running" yes "$(grep -q 'a backup or another deploy is still running' "$WORK/last.log" && echo yes || echo no)"
   kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
-  check "the live release keeps its scripts after waiting for the lock" 4/4 "$(extras)"
+  check "the live release keeps its scripts after waiting for the lock" 5/5 "$(extras)"
 fi
 
 echo "== 7. User export and log check (PRIV1)"
@@ -393,6 +471,7 @@ check "origin secret" absent "$(absent "$VERIFY")"
 check "Cloudflare token" absent "$(absent "$TOKEN")"
 check "malformed Cloudflare token" absent "$(absent "$BAD_TOKEN")"
 check "Anthropic key" absent "$(absent "$ANTHROPIC")"
+check "heartbeat URL" absent "$(absent "${HEARTBEAT#https://hc-ping.com/}")"
 
 if [ "$failures" -gt 0 ]; then echo "--- last deploy output"; cat "$WORK/last.log"; echo "$failures check(s) failed"; exit 1; fi
 echo "All deploy checks passed"
