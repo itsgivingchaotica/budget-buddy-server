@@ -563,3 +563,45 @@ Lessons: in `env:set` only the text after `--value` changes (the name stays as w
 
 5. **Internal or external TestFlight testers for a reviewer outside your team?**
    External: they need no access to your Apple account, invited by email or link. The trade-off is Apple's beta review of the first build of each version.
+
+## OPS1 — Go-live check and docs (#87)
+
+### The concept in plain words
+
+- **A runbook** is the list of steps for each job you'll one day do under stress: deploy, undo, restore, rotate a secret, add or remove someone, shut it all down. Written while calm, followed when not.
+- **A heartbeat (dead man's switch) alert** works the other way round from a normal alert: the job reports "I'm done" to an outside service, and the service emails you when the report *doesn't* come. That catches the failures that can't report themselves: the server off, the timer broken, the script never started.
+- **An uptime monitor** asks the public address every few minutes whether the app answers, and emails you when it stops and when it's back.
+- **Restore vs restore drill:** the drill proves a backup *could* be restored, in a throwaway copy. A real restore replaces live data, so it needs a way back (a safety backup), a deliberate confirmation, and a check before the switch.
+- **Secret rotation without downtime:** for a while, the receiver accepts both the old and the new secret; you switch the sender, check, then retire the old one. At no moment does a correct request get refused.
+
+### How Budget Buddy uses it
+
+- `bin/backup daily` pings a Healthchecks.io check when it ends: the plain URL on success, `URL/fail` on failure. Healthchecks expects a ping every day at 3:00 AM New York time with 2 hours' grace. The ping is an empty request; the URL is kept in Parameter Store because anyone holding it could fake a "backup done".
+- UptimeRobot requests `/up` through CloudFront every 5 minutes. `/up` only says the app answers.
+- `bin/restore` takes two 5-minute links (the backup and its manifest, both from S3, so it works on a brand-new server), asks for the backup's date, takes the deploy lock, backs up the current database, restores into a *separate* database, checks it against the manifest, and only then swaps the names. The old database stays on the server until the owner removes it.
+- `docs/DEPLOYMENT.md` holds every procedure, with D-051's origin-secret rotation (two accepted values, then CloudFront switched through the stack, then the old value removed).
+
+### The trade-off and its alternative
+
+- **CloudWatch alarms (rejected):** no third party, but a missed backup leaves no metric unless the script publishes one, and alarms with email need SNS set up and cost a little. Healthchecks receives nothing but an empty ping and is free for 20 checks.
+- **Restoring straight over production (rejected):** simpler, but a bad or wrong backup would destroy the live data before the check. Restoring beside it costs twice the disk for a moment, and gives a free undo.
+- **Hand-typed restore commands (rejected):** no new script to test, but easy to get wrong under stress, and Postgres errors can print rows.
+
+### Commands the owner ran
+
+Owner's setup (2026-12-15), from the Mac. No values are recorded here.
+
+```bash
+read -rs 'V?Paste the ping URL: '; print; aws ssm put-parameter --name /bb/prod/BACKUP_HEARTBEAT_URL --type SecureString --overwrite --value "$V"; unset V
+aws ssm get-parameter --name /bb/prod/BACKUP_HEARTBEAT_URL --with-decryption --query Parameter.Value --output text | grep -cE '^https://hc-ping\.com/[A-Za-z0-9_/-]+$'
+```
+
+Lessons: the text inside `'V?…: '` is only the prompt's label, so a URL typed there lands in shell history (the check was re-created for a new URL). Pasting three times stores the value three times, which the format check (`1` or `0`, never the value) catches.
+
+### Interview questions (with short model answers)
+
+1. **Why does a backup alert ping on success, instead of the script emailing on failure?** — A script that never runs can't report its own failure. With a heartbeat, silence is the alarm, so a dead server, a broken timer or a hung job are all caught.
+2. **Your restore check fails halfway. What state is production in?** — Unchanged: the backup was restored into a separate database and compared there; the swap only happens after the check passes. The app is stopped on purpose so the owner decides what's next.
+3. **How do you rotate a shared secret between CloudFront and the server without downtime?** — Make the server accept both old and new, switch CloudFront to the new one, check real traffic, then remove the old one from the server.
+4. **Why is a monitoring ping URL treated as a secret when it carries no data?** — Anyone holding it can report a success that didn't happen, which silences the alert. Same handling as a token: Parameter Store, never on a command line or in output.
+5. **What does tearing down need beyond deleting the stack?** — Turning off termination protection and emptying the image repositories first; then the resources kept on purpose (backup bucket and its key) after the backups expire; and the pieces outside AWS: DNS, Kinde, GitHub, monitors, TestFlight.
