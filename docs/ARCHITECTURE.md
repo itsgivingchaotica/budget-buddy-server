@@ -1,6 +1,6 @@
 # Budget Buddy — Architecture
 
-Status: **Read-only audit of the existing code**, 2026-11-22.
+Status: **Read-only audit of the existing code**, 2026-11-22. Production as built (M3) is in §7.3, updated 2026-12-15 (OPS1, go-live check and docs).
 Snapshot audited: `bb-server` @ branch `chore/copilot-backend-checkpoint` (`0e7f1df`); `bb-client` @ `main` (`81fa7d7`, plus uncommitted Day 0 changes to `.gitignore`/`.env.example`); local development database `bb_server_development`.
 
 Sections 1–8 describe **what existed at the audit** (2026-11-22). Section 9 describes **planned** changes from [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md). **What has been built since then is listed in "As-built changes since the audit" below**; where it conflicts with sections 1–8, the newer section wins. A full rewrite of sections 1–8 is planned for the M1 review. The intended end state is in [`product/TARGET_MVP_ARCHITECTURE.md`](product/TARGET_MVP_ARCHITECTURE.md) (a reference, not the as-built record).
@@ -423,6 +423,38 @@ sequenceDiagram
 - Storybook: on-device Storybook 7 (`.storybook/`, stories in `components/**/*.stories.tsx`: Button, CategoryList), turned on with `STORYBOOK=1`.
 
 ### 7.3 Deployment configuration (✅)
+
+**Production as built (M3, 2026-12-15).** Runbook: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
+```mermaid
+flowchart LR
+  Phone["iPhone app<br/>(TestFlight, EAS build)"]
+  Kinde["Kinde Production<br/>(sign-in, self sign-up off)"]
+  CF["CloudFront<br/>adds X-Origin-Verify"]
+  subgraph EC2["t4g.micro, us-east-2 (Docker Compose)"]
+    Caddy["Caddy<br/>HTTPS, Let's Encrypt via Cloudflare DNS"]
+    Web["Rails API<br/>OriginGuard first"]
+    DB[("Postgres 17")]
+    Timers["systemd timers<br/>backup 3:00 · demo reset 4:00 (New York)"]
+    Caddy --> Web --> DB
+    Timers --> DB
+  end
+  SSM["Parameter Store<br/>/bb/prod/*"]
+  S3[("S3 backups + exports<br/>KMS key; write-only for the server")]
+  GH["GitHub Actions<br/>CI → Deploy (OIDC, SSM document)"]
+  HC["Healthchecks.io<br/>missed-backup alert"]
+  UR["UptimeRobot<br/>/up every 5 min"]
+  Claude["Claude API"]
+  Phone -- "sign in (PKCE)" --> Kinde
+  Phone -- "Bearer JWT" --> CF --> Caddy
+  Web -. "public keys" .-> Kinde
+  Web --> Claude
+  Timers -- "dump + manifest" --> S3
+  Timers -- "ping (no data)" --> HC
+  UR -- "GET /up" --> CF
+  GH -- "images (ECR) + deploy" --> EC2
+  EC2 -. "reads at deploy" .-> SSM
+```
 - **Server:**
   - **Production image (DK2, 2026-12-08):** `Dockerfile`, multi-stage, `ruby:3.3.14-slim`, arm64, no development or test gems, non-root `rails` user that can write only to `log`, `storage` and `tmp`. `Dockerfile.dockerignore` leaves out tests and docs. 110 MB compressed.
   - The entrypoint clears a stale pid file, and runs `db:prepare` only with `MIGRATE_ON_BOOT=true` (off by default).
@@ -445,11 +477,14 @@ sequenceDiagram
   6. `/up` is checked inside the app and through Caddy's HTTPS on the origin's name.
   7. If the check fails, the previous SHA is started again and checked, and the deploy reports failure.
   - `/opt/bb/current` holds the live SHA, and `/opt/bb/live` links to its release folder; the last 5 releases' files are kept.
-  - `deploy.sh` also copies `bin/restore-drill` and `deploy/systemd/` out of the same image, and after a healthy deploy installs the backup timer (BK1). It holds `/opt/bb/.lock` throughout.
+  - `deploy.sh` also copies `bin/restore-drill`, `bin/restore` (OPS1), `bin/demo-reset`, `bin/user-export`, `bin/log-check` and `deploy/systemd/` out of the same image, and after a healthy deploy installs the backup timer (BK1). It holds `/opt/bb/.lock` throughout.
 - **Backups (BK1):**
   - `bin/backup daily|predeploy`: one psql session opens a read-only transaction and exports its snapshot; `pg_dump -Fc --snapshot` and a **manifest** (each public table's row count and the md5 of its rows' text, sorted byte-wise, with fixed session settings: UTC, ISO dates, `extra_float_digits=3`) both read that snapshot. The dump is checked readable. Dump and manifest go to S3 as `daily|predeploy/<UTC stamp>[-sha].dump` and `.manifest.tsv`, one PUT each with the backup key; the manifest is also kept in `/opt/bb/backups/manifests/` (root only, 35 days). Postgres errors are never printed (they can quote rows).
   - **Nightly:** `deploy/systemd/bb-backup.timer` at 03:00 America/New_York, `Persistent=true`; the service runs `flock /opt/bb/.lock /opt/bb/live/backup daily`, so it never overlaps a deploy.
   - **Restore drill:** `sudo /opt/bb/live/restore-drill` in a Session Manager shell. It reads a presigned link (made by the owner on the Mac, 5 minutes) from a hidden prompt, accepts only a `.dump` in the backup bucket, downloads onto the server, checks the SHA-256 recorded in the manifest, restores into a throwaway `postgres:17.12` container with no network, recomputes the manifest and compares. Prints the backup's name and `PASS`/`FAIL` (table names at most); always removes the container and file.
+  - **Missed-backup alert (OPS1):** `bin/backup daily` pings `BACKUP_HEARTBEAT_URL` (Healthchecks.io, `https://hc-ping.com/` only, read from `prod.env`) when it ends: the URL on success, `URL/fail` on failure. A bare GET through `curl -K -` (the URL never on a command line, never printed); pre-deploy backups don't ping; success is recorded explicitly, not read from the exit status in the trap. The check expects 03:00 America/New_York with 2 hours' grace and emails the owner.
+  - **Real restore (OPS1):** `sudo /opt/bb/live/restore`. Two presigned links from hidden prompts (the `.dump` and its `.manifest.tsv` from S3, so it works on a new server), the owner types the backup's date, SHA-256 checked, the deploy lock taken, a safety backup to `predeploy/`, the app stopped, restore into `bb_server_restore`, manifest compared; on a mismatch the app stays stopped with production unchanged and next steps printed; otherwise the databases are renamed (the old one kept as `bb_server_before_<stamp>`) and the app started and checked on `/up`.
+  - **Uptime (D-048):** UptimeRobot (free) requests `https://<distribution>/up` every 5 minutes and emails on down and up.
   - `bin/test-deploy` covers the nightly backup and the drill (pass, corrupted dump, mismatched data, missing manifest, expired link, another bucket, nothing left behind, no row text in output) and, on Linux, the deploy lock.
 - **Demo and cost safety (DS1):**
   - **Global AI cap:** `AiBudget.check!` also refuses once all users together have used `AI_GLOBAL_DAILY_TOKEN_CAP` tokens today (UTC, default 600,000), with the same `Exceeded` as the per-user cap, so each feature's fallback is unchanged.
@@ -463,7 +498,7 @@ sequenceDiagram
   - `bin/log-check` counts log lines (this project's containers and the `bb-*` units) containing any transaction description, account, goal or bill name, or a person's name or email (6+ characters), case-insensitively; prints counts only.
   - The privacy note is the client's `LegalNote` ("privacy"), opened from Welcome and the account sheet.
 - **Not present:** Kamal, Fly, Render or a Procfile.
-- **Client:** no `eas.json` or other build or release config. ⚠️ Development appears to run through `expo start` only.
+- **Client (IOS1):** `eas.json` with one `production` profile (EAS Build free plan, remote build numbers, `APP_VARIANT=production` → bundle ID `dev.siobhan-ebert.budgetbuddy`); `EXPO_PUBLIC_*` values live in the Expo project's `production` environment, not the repo. Development builds keep `app.budgetbuddy.mvp.dev` and are built from Xcode.
 
 ---
 

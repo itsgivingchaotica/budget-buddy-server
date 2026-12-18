@@ -98,6 +98,28 @@ flowchart LR
 
 As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+## Running in production (M3)
+
+Live since December 2026 for the owner and a few invited testers on TestFlight, plus a demo account for reviewers.
+
+```mermaid
+flowchart LR
+  Phone["iPhone app<br/>(TestFlight)"] -- "HTTPS, Bearer JWT" --> CF["CloudFront"]
+  CF -- "secret origin header" --> Caddy["Caddy (HTTPS)"]
+  subgraph EC2["One t4g.micro (Docker Compose)"]
+    Caddy --> Rails["Rails API"] --> PG[("Postgres 17")]
+  end
+  PG -- "nightly + pre-deploy backups" --> S3[("S3, KMS-encrypted<br/>server can write, not read")]
+  GH["GitHub Actions"] -- "CI, then deploy<br/>(OIDC, no stored AWS keys)" --> EC2
+  Phone -. "sign in" .-> Kinde["Kinde Production"]
+```
+
+- **Deploys:** a merge to `main` runs CI, builds arm64 images, takes a backup, migrates, starts the release and checks `/up`; a failed check rolls back by itself.
+- **Infrastructure as code:** one CloudFormation stack ([`infra/bb-prod.yaml`](infra/bb-prod.yaml)), checked in CI. No SSH: Session Manager only. Secrets in Parameter Store, never in the repo or the image.
+- **Backups:** nightly and before every deploy, with a manifest (row counts and checksums) taken from the same snapshot; a restore drill proves a backup restores, and `bin/restore` puts one back with a safety backup first. A missed night emails the owner (Healthchecks.io); an uptime monitor checks `/up` every 5 minutes.
+- **Cost:** target under $15 a month (one small server, CloudFront, S3, KMS); the forecast is checked in OPS1.
+- **Runbook:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): deploy, roll back, restore, rotate a secret, add or remove a person, export or delete someone's data, tear down.
+
 ## Engineering decisions worth discussing
 
 | Decision | Why | Trade-off |
@@ -117,7 +139,8 @@ As-built detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Every endpoint requires a valid Kinde token (RS256, audience and issuer checked, cached public keys). Existing users are linked only on a **verified** email.
 - Every query starts from `current_user`; another user's record returns **404**. A table-driven **ownership-matrix** test covers every endpoint.
 - AI tools take no user ID; any ID from the model is looked up through the current user.
-- Rate limits (per IP and per feature) and a daily AI token cap; no secrets in the client or the repo.
+- Rate limits (per IP and per feature) and a daily AI token cap, per user and for everyone together; no secrets in the client or the repo.
+- In production the server only answers requests that come through our CloudFront (a secret header, rotated without downtime); its port admits only CloudFront's addresses, and the real visitor address is trusted only with that header. Logs carry no financial text, which a log check confirms.
 
 ## Testing and CI
 
@@ -192,4 +215,4 @@ bin/check-docs                    # docs status lines and links
 
 ## Roadmap (v1)
 
-Docker Compose; AWS deployment (ECR, least-privilege IAM, GitHub OIDC) under $15/month; web demo on S3 + CloudFront; conversational onboarding; saved coach history; ongoing recurring-bill detection (today regular bills are found once, during onboarding); real bank and Venmo CSV formats; Expo SDK 58.
+Web demo on S3 + CloudFront; conversational onboarding; saved coach history; ongoing recurring-bill detection (today regular bills are found once, during onboarding); real bank and Venmo CSV formats; Expo SDK 58.

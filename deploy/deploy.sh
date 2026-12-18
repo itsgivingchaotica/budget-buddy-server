@@ -145,7 +145,7 @@ roll_back() { # roll_back REASON
 # ---------------------------------------------------------------- extras
 # Files this release needs besides the three the document copies: the restore
 # drill and the backup timer's units (BK1), the demo reset and its timer's
-# units (DS1). Copied from the same image.
+# units (DS1), the real restore (OPS1). Copied from the same image.
 copy_release_extras() {
   local rel="$BB_HOME/releases/$SHA" cid status=0
   cid="$(docker create "$BB_APP_REPO:$SHA")"
@@ -153,6 +153,7 @@ copy_release_extras() {
     docker cp "$cid:/rails/bin/demo-reset" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/bin/user-export" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/bin/log-check" "$rel/" >/dev/null &&
+    docker cp "$cid:/rails/bin/restore" "$rel/" >/dev/null &&
     docker cp "$cid:/rails/deploy/systemd" "$rel/systemd" >/dev/null || status=$?
   docker rm "$cid" >/dev/null
   return "$status"
@@ -178,7 +179,7 @@ install_timers() {
 # folder. When it's the live release (a re-run of the same commit), a deploy
 # that stops early (lock held, a parameter missing) must not leave the live
 # folder without the drill, demo reset, user export, log check and timers.
-copy_release_extras || fail "couldn't copy the restore drill, demo reset, user export, log check and timers out of bb-app:${SHA:0:12}"
+copy_release_extras || fail "couldn't copy the restore drill, restore, demo reset, user export, log check and timers out of bb-app:${SHA:0:12}"
 
 exec 9>"$BB_HOME/.lock"
 flock --wait "$LOCK_WAIT" 9 || fail "a backup or another deploy is still running; try again later"

@@ -1,0 +1,163 @@
+#!/bin/bash
+# OPS1 (go-live check and docs): restore a backup into the production
+# database, on this server or on a new one.
+#
+#   sudo /opt/bb/live/restore      # in a Session Manager shell on the server
+#
+# Like the drill (bin/restore-drill), the server can't read its own backups,
+# so the owner presigns two 5-minute links on the Mac: the backup's .dump and
+# its .manifest.tsv (from S3, so this also works on a new server that has no
+# manifests of its own). Both are pasted at hidden prompts.
+#
+# Steps, and what's changed if a step fails:
+#   1. check both links are for the same backup in our bucket     nothing
+#   2. the owner types the backup's date to confirm                nothing
+#   3. download both; check the dump against the manifest's SHA    nothing
+#   4. take the deploy lock (no deploy, backup or demo reset runs) nothing
+#   5. back up the current database to S3 (predeploy/, no label)   nothing
+#   6. stop the app; restore into a new database, bb_server_restore
+#   7. compare the restored copy with the manifest. If it differs, stop
+#      here: production is unchanged, but the app stays stopped and the
+#      next steps are printed (the owner decides).
+#   8. swap: production becomes bb_server_before_<stamp> (kept on the
+#      server), the restored copy becomes bb_server_production
+#   9. start the app and wait for /up
+#
+# Prints names, counts, table names and next steps. Never rows: Postgres
+# errors can quote row data, so they're never shown.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+BB_HOME="${BB_HOME:-/opt/bb}"
+PROJECT="${BB_PROJECT:-bb}"
+DB=bb_server_production
+NEW_DB=bb_server_restore
+
+say() { echo "restore: $*"; }
+fail() { say "FAIL: $*"; exit 1; }
+
+[[ -r "$BB_HOME/infra.env" ]] || fail "can't read the server's settings: run it with sudo"
+# shellcheck source=/dev/null
+source "$BB_HOME/infra.env"
+: "${BB_BACKUP_BUCKET:?}" "${AWS_REGION:?}"
+
+cid() { docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1"; }
+db="$(cid db)"; web="$(cid web)"
+[[ -n "$db" && -n "$web" ]] || fail "the db and web containers must exist (deploy first, even onto a new server)"
+in_db() { docker exec -i "$db" psql -XAtq -v ON_ERROR_STOP=1 -U bb_server -d "${2:-postgres}" -c "$1" 2>/dev/null; }
+
+# ---------------------------------------------------------------- 1. links
+bucket_re="${BB_BACKUP_BUCKET//./\\.}"
+key_re='((daily|predeploy)/([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{6}Z(-[0-9a-f]{1,40})?)'
+url_chars='^[A-Za-z0-9._~:/?&=%+-]+$'
+read_link() { # read_link PROMPT SUFFIX: sets link, link_name, link_date
+  local url query
+  read -rs -p "$1 (hidden), then Return: " url || true
+  echo >&2
+  url="${url//[$'\r\n ']/}"
+  [[ -n "$url" ]] || fail "no link pasted"
+  [[ "$url" =~ $url_chars ]] || fail "that isn't a presigned S3 link (not shown)"
+  if [[ "$url" =~ ^https://$bucket_re\.s3(\.$AWS_REGION)?\.amazonaws\.com/$key_re\.$2\?(.*)$ ]]; then
+    link_name="${BASH_REMATCH[2]}"; link_date="${BASH_REMATCH[4]}"; query="${BASH_REMATCH[6]}"
+  elif [[ "$url" =~ ^https://s3(\.$AWS_REGION)?\.amazonaws\.com/$bucket_re/$key_re\.$2\?(.*)$ ]]; then
+    link_name="${BASH_REMATCH[2]}"; link_date="${BASH_REMATCH[4]}"; query="${BASH_REMATCH[6]}"
+  else
+    fail "the link isn't for a .$2 in the backup bucket (link not shown)"
+  fi
+  [[ "$query" == *X-Amz-Signature=* ]] || fail "the link isn't presigned (link not shown)"
+  link="$url"
+}
+read_link "Paste the backup's link (.dump)" dump
+dump_url="$link"; name="$link_name"; date="$link_date"
+read_link "Paste its manifest's link (.manifest.tsv)" 'manifest\.tsv'
+manifest_url="$link"; link=""
+[[ "$link_name" == "$name" ]] || fail "the two links are for different backups"
+
+# ---------------------------------------------------------------- 2. confirm
+say "this replaces the production database with $name.dump"
+read -r -p "Type the backup's date ($date has to match; anything else stops): " typed || true
+[[ "$typed" == "$date" ]] || fail "the date doesn't match; nothing was changed"
+
+# ---------------------------------------------------------------- 3. download
+umask 077
+work="$(mktemp -d "$BB_HOME/backups/restore.XXXXXX")"
+stage=download
+cleanup() {
+  rm -rf "$work"
+  docker exec "$db" rm -f /tmp/bb-restore.dump >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+get() { # get URL FILE: the link goes to curl on stdin, never on its command line
+  printf 'url = "%s"\n' "$1" | curl --config - -fsS --proto '=https' --max-time 600 -o "$2" >/dev/null 2>&1
+}
+get "$dump_url" "$work/backup.dump" || fail "download refused or failed for $name.dump (links last 5 minutes; make new ones)"
+get "$manifest_url" "$work/manifest.tsv" || fail "download refused or failed for its manifest (make new links)"
+dump_url=""; manifest_url=""
+[[ "$(head -1 "$work/manifest.tsv")" == "# bb-backup manifest v1" ]] || fail "that isn't a backup manifest"
+grep -qx "# backup $name.dump" "$work/manifest.tsv" || fail "the manifest is for another backup"
+expected_sha="$(sed -n 's/^# dump-sha256 \([0-9a-f]\{64\}\)$/\1/p' "$work/manifest.tsv")"
+[[ -n "$expected_sha" ]] || fail "the manifest has no dump checksum"
+docker cp "$work/backup.dump" "$db:/tmp/bb-restore.dump" >/dev/null || fail "couldn't copy the dump into the db container"
+actual_sha="$(docker exec "$db" sha256sum /tmp/bb-restore.dump | cut -d' ' -f1)"
+[[ "$actual_sha" == "$expected_sha" ]] || fail "$name.dump doesn't match the checksum taken when it was made"
+grep -v '^#' "$work/manifest.tsv" | sort >"$work/expected.tsv"
+tables="$(wc -l <"$work/expected.tsv" | tr -d ' ')"
+[[ "$tables" -gt 0 ]] || fail "the manifest lists no tables"
+
+# ---------------------------------------------------------------- 4. lock
+exec 9>"$BB_HOME/.lock"
+flock --wait "${BB_LOCK_WAIT:-1800}" 9 || fail "a backup, deploy or demo reset is still running; try again later"
+
+# ---------------------------------------------------------------- 5. safety backup
+say "backing up the current database first"
+"$here/backup" predeploy || fail "couldn't back up the current database; nothing was changed"
+
+# ---------------------------------------------------------------- 6. restore
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+OLD_DB="bb_server_before_$stamp"
+app_stopped() {
+  say "$1"
+  say "the app is STOPPED. Production's database is unchanged ($DB)."
+  say "next: make sure the links were for the backup you meant, then either"
+  say "  try another backup:  sudo $here/restore"
+  say "  or start the app on the unchanged database:  sudo docker start $web"
+  say "then remove the half-restored copy:  sudo docker exec $db dropdb -U bb_server --if-exists $NEW_DB"
+  exit 1
+}
+docker stop "$web" >/dev/null || fail "couldn't stop the app; nothing was changed"
+in_db "DROP DATABASE IF EXISTS $NEW_DB" >/dev/null && in_db "CREATE DATABASE $NEW_DB TEMPLATE template0" >/dev/null ||
+  app_stopped "couldn't create $NEW_DB"
+docker exec "$db" pg_restore -U bb_server -d "$NEW_DB" --no-owner --no-privileges --exit-on-error /tmp/bb-restore.dump >/dev/null 2>&1 ||
+  app_stopped "pg_restore failed for $name (details not shown)"
+
+# ---------------------------------------------------------------- 7. compare
+{ echo '\set ON_ERROR_STOP on'; "$here/backup" manifest-sql; } |
+  docker exec -i "$db" psql -XAtq -F $'\t' -U bb_server -d "$NEW_DB" >"$work/restored.tsv" 2>/dev/null ||
+  app_stopped "couldn't compute the restored copy's manifest (details not shown)"
+sort "$work/restored.tsv" >"$work/actual.tsv"
+if [[ "$(cat "$work/expected.tsv")" != "$(cat "$work/actual.tsv")" ]]; then
+  differ="$(cat "$work/expected.tsv" "$work/actual.tsv" | sort | uniq -u | cut -f1 | sort -u | paste -sd, - | sed 's/,/, /g')"
+  app_stopped "the restored copy differs from the manifest in: $differ"
+fi
+say "restored copy matches the manifest ($tables tables, row counts and checksums)"
+
+# ---------------------------------------------------------------- 8. swap
+in_db "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB' AND pid <> pg_backend_pid()" >/dev/null || true
+in_db "ALTER DATABASE $DB RENAME TO $OLD_DB" >/dev/null || app_stopped "couldn't set the current database aside"
+in_db "ALTER DATABASE $NEW_DB RENAME TO $DB" >/dev/null || {
+  in_db "ALTER DATABASE $OLD_DB RENAME TO $DB" >/dev/null || true
+  app_stopped "couldn't swap the databases (the old one is back in place)"
+}
+say "swapped: the previous database is kept on this server as $OLD_DB"
+
+# ---------------------------------------------------------------- 9. start
+docker start "$web" >/dev/null || fail "restored, but the app didn't start: sudo docker start $web"
+for _ in $(seq 1 "${HEALTH_TRIES:-30}"); do
+  if docker exec "$web" curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:3000/up >/dev/null 2>&1; then
+    say "PASS: $name.dump is now production's database; the app is up"
+    say "when you're happy with it, free the space:  sudo docker exec $db dropdb -U bb_server $OLD_DB"
+    exit 0
+  fi
+  sleep 2
+done
+fail "restored, but /up doesn't answer. To go back: stop the app, rename $DB away and $OLD_DB back (DEPLOYMENT.md, Restore)"
