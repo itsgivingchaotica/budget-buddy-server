@@ -574,6 +574,18 @@ The `biggest_trim_ok` follow-up is eligible only when the top everyday category'
 
 ---
 
+## D-059 — iPhone production build: EAS, values outside the repo, two TestFlight groups
+
+**Status:** Approved (owner, 2026-12-13). Built in IOS1 (iPhone production build, native#63); closed 2026-12-15. (D-057 stays reserved for the sync provider.)
+
+- **Build route:** EAS Build on the free plan. `eas.json` defines a `production` profile that can't pick up a development `.env`. Rejected: local Xcode archives (manual, and easy to build with development values).
+- **Production values:** stored as EAS environment variables in Expo's "production" environment, not in the public repo. They aren't secret (anyone can read them from the app), but keeping them out of the repo follows KINDE-ENV's rule (D-055). `.env.example` lists every variable name, without values.
+- **App identity:** `APP_VARIANT=production` selects the bundle ID `dev.siobhan-ebert.budgetbuddy`; development builds keep `app.budgetbuddy.mvp.dev`. App Store Connect record: "Budget Buddy: Finance Coach" (Apple ID 6846069817). EAS raises the build number by one for every build. The app declares no non-exempt encryption.
+- **Testers:** the owner is the only internal tester. Everyone else is in external groups: "Testers" for real users and "Reviewers" for reviewers. No tester becomes an App Store Connect user.
+- **Result:** Apple's beta review approved external testing about 18 hours after submission (2026-12-14). The owner and one external tester signed in on real iPhones against production.
+
+---
+
 ## Open questions register
 
 | #    | Question                                                              | Phase | Status                                                                                          |
